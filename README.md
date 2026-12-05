@@ -1,1 +1,60 @@
-# GT-Edge-Observability-Server
+# GT Edge Observability Server
+
+**One calm, trustworthy place for your GT Edge logs.**
+
+Many teams need an audit trail but don't have a SIEM, or can't justify what one costs. GT Edge Observability Server is a small, self-hosted server that collects logs, usage events and system information from your GT Edge Desktop apps and keeps them safe, searchable and ready for an auditor. It isn't trying to be a SIEM. It focuses on doing the audit-trail part well.
+
+## What it does
+
+- **Collects from GT Edge Desktop.** Each Desktop app can, if its user turns it on, send its logs, model usage, access events and system details (CPU, GPU, memory, disk, OS, app version, Ollama and llama.cpp status) to your server. Apps push to the server; the server never reaches into your computers.
+- **Keeps a tamper-evident record.** Every entry is linked to the one before it with a SHA-256 hash, and the database only accepts new entries. One click checks the whole history and shows whether anything was changed, inserted or removed.
+- **Keeps what you need for as long as you need it.** Set a retention period in days, or put everything on legal hold. Older records leave a fingerprint behind, so the rest still checks out.
+- **Makes audits easier.** Search and filter by device, time, level or text, then export to CSV or JSON. Every exported record carries its integrity hash, and every export carries a hash of the whole file. A small offline tool lets auditors check an export on their own.
+- **Records who did what.** Issuing or revoking keys, signing in, changing retention, exporting and running integrity checks all land in an admin audit log that is part of the same protected history.
+
+## Security, built in
+
+- **Encrypted in flight.** Desktop apps connect over HTTPS with TLS 1.3 or newer only. The server talks to its database over TLS 1.3 with full certificate checks.
+- **Encrypted at rest.** Record contents are encrypted with AES-256-GCM before they reach the database, and the installer can place the database on an encrypted volume too.
+- **A key for every app.** The server issues one API key per Desktop app. Keys are shown once, stored only as fingerprints, and can be renamed, rotated or revoked at any time.
+- **Single sign-on.** Sign in to the web console with Google Workspace, Microsoft Entra ID, Okta or any OpenID Connect provider. Give auditors a read-only role.
+- **Your server, your data.** Everything runs on hardware you control. Nothing is sent anywhere else.
+
+## Getting started
+
+You need a Linux server (Ubuntu 22.04+ or Debian 12+, 2 GB of memory and 10 GB of disk is plenty to start).
+
+```bash
+git clone https://github.com/GT-Edge-AI/GT-Edge-Observability-Server.git
+cd GT-Edge-Observability-Server
+sudo ./install.sh
+```
+
+The installer guides you through two choices:
+
+1. **How your Desktop apps reach the server.** Use a Cloudflare hostname (the installer asks for your Cloudflare API token and sets up a secure tunnel, the DNS record and a TLS 1.3 minimum for you, with no open inbound ports), or use the server's IP address on your own network.
+2. **Whether to put the database on an encrypted volume.**
+
+It installs Docker, creates every secret and certificate, starts the server with PostgreSQL, and prints the address to open.
+
+Then:
+
+1. Open the address and sign in.
+2. Go to **API keys** and issue a key for each Desktop app.
+3. In GT Edge Desktop, open **Settings → Observability**, turn it on, paste the server address and key, choose what to send and press **Test connection**.
+
+## Documentation
+
+- [Deploying and operating](docs/DEPLOY.md)
+- [Security model and key management](docs/SECURITY.md)
+- [Single sign-on](docs/SSO.md)
+- [Ingest protocol](docs/PROTOCOL.md)
+- [GT Edge Desktop settings](docs/DESKTOP_CLIENT.md)
+
+## Good to know
+
+- GT Edge Observability Server collects from GT Edge apps. It doesn't pull from other systems, correlate events or raise alerts. If you later adopt a SIEM, the exports make it easy to bring your history along.
+- Desktop apps never send prompts, replies, file contents, keys or passwords, and the server removes such fields if they ever appear.
+- Please keep a copy of your encryption key file somewhere safe and separate from the server. Your records can't be read without it.
+
+We'd love to hear how it works for you.
