@@ -20,7 +20,7 @@ const normEmail = (e) => String(e || '').trim().toLowerCase();
 function checkStrength(pw) { if (typeof pw !== 'string' || pw.length < 12) throw httpErr(400, 'the password must be at least 12 characters'); if (pw.length > 200) throw httpErr(400, 'the password is too long'); }
 
 function createUsers({ db, store }) {
-  const pub = (u) => ({ email: u.email, name: u.name, role: u.role, local: !!u.password_hash, mustChange: u.must_change, disabled: u.disabled, createdAt: u.created_at, createdBy: u.created_by, lastLoginAt: u.last_login_at, locked: !!(u.locked_until && new Date(u.locked_until) > new Date()) });
+  const pub = (u) => ({ email: u.email, name: u.name, role: u.role, local: !!u.password_hash, mustChange: u.must_change, disabled: u.disabled, pending: !!u.pending, createdAt: u.created_at, createdBy: u.created_by, lastLoginAt: u.last_login_at, locked: !!(u.locked_until && new Date(u.locked_until) > new Date()) });
   async function list() { return (await db.all('SELECT * FROM users ORDER BY email')).map(pub); }
   async function get(email) { return db.get('SELECT * FROM users WHERE email = $1', [normEmail(email)]); }
   async function create({ email, name, role, password, sso, mustChange: forceChange }, actor) {
@@ -39,6 +39,7 @@ function createUsers({ db, store }) {
     const next = {};
     if (patch.role !== undefined) { if (!ROLES.includes(patch.role)) throw httpErr(400, 'role must be admin, auditor or security'); next.role = patch.role; }
     if (patch.disabled !== undefined) next.disabled = !!patch.disabled;
+    if (u.pending && patch.disabled === false) next.pending = false;   // approving a single sign-on request
     if (patch.name !== undefined) next.name = patch.name ? String(patch.name).slice(0, 120) : null;
     if (u.email === actor.subject && (next.disabled || (next.role && next.role !== 'admin'))) throw httpErr(400, 'you cannot disable your own account or remove your own admin role');
     const sets = Object.keys(next); if (!sets.length) return pub(u);
@@ -77,7 +78,13 @@ function createUsers({ db, store }) {
     await store.audit('user.password_change', actor, { email: u.email }, `${u.email} changed their password`);
     return { ok: true };
   }
+  // A person from an allowed single sign-on domain asks for access (0.6.3): added once as a pending, disabled request.
+  async function requestAccess(email, name) {
+    const e = normEmail(email); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return;
+    const r = await db.get("INSERT INTO users (email, name, role, password_hash, must_change, disabled, pending, created_by) VALUES ($1,$2,'auditor',NULL,false,true,true,'single sign-on request') ON CONFLICT (email) DO NOTHING RETURNING email", [e, name ? String(name).slice(0, 120) : null]);
+    if (r) await store.audit('user.sso_request', { subject: e, method: 'oidc', role: 'none' }, { email: e }, `${e} asked for access with single sign-on (waiting for an admin)`);
+  }
   async function roleFor(email) { const u = await get(email); return u && !u.disabled ? u : null; }
-  return { list, get, create, update, resetPassword, login, changePassword, roleFor };
+  return { list, get, create, update, resetPassword, login, changePassword, roleFor, requestAccess };
 }
 module.exports = { createUsers, hashPassword, checkPassword };

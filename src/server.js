@@ -16,6 +16,7 @@ const { createVault } = require('./vault');
 const { createUsers } = require('./users');
 const { createRuntime } = require('./runtime');
 const { createForwarding } = require('./forwarding');
+const { createDesktopConfigs } = require('./desktopconfig');
 
 async function start(env = process.env, { quiet = false, fetchImpl } = {}) {
   const cfg = loadConfig(env);
@@ -42,7 +43,8 @@ async function start(env = process.env, { quiet = false, fetchImpl } = {}) {
   const forwarding = createForwarding({ cfg, db, cipher, store, redactor, log });
   store.setForwardGuard(() => forwarding.guardSeq());
   runtime.onChange(async (what) => { if (what === 'storage' || what === 'lake') lake.reset(); if (what === 'sso') auth.reset(); });
-  const handler = createApp({ cfg, db, store, auth, backups, lake, vault, users, runtime, cipher, forwarding, log });
+  const desktopConfigs = createDesktopConfigs({ cfg, db, store, cipher });
+  const handler = createApp({ cfg, db, store, auth, backups, lake, vault, users, runtime, cipher, forwarding, desktopConfigs, log });
   const server = cfg.tlsCert
     ? https.createServer({ cert: fs.readFileSync(cfg.tlsCert), key: fs.readFileSync(cfg.tlsKey), minVersion: 'TLSv1.3' }, handler)
     : http.createServer(handler);

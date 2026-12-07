@@ -13,7 +13,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 const isPrivate = (a) => isLoopback(a) || /^(::ffff:)?(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a) || /^f[cd]/i.test(a);
 
-function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, log = () => {} }) {
+function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, log = () => {} }) {
   const started = Date.now();
   const buckets = new Map();   // per-key rate limit: { count, windowStart }
 
@@ -92,8 +92,22 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
   const on = (method, pattern, handler) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), handler });
 
   // ---- public ----
+  // HTTPS certificate fingerprint (public information: anyone connecting sees the certificate) and the Desktop config
+  // signing key id, so Desktop can show what it is trusting (0.6.3).
+  async function certInfo() {
+    const t = desktopConfigs ? desktopConfigs.tlsInfo() : null;
+    return { tls_sha256: t ? t.sha256 : null, tls_subject: t ? t.subject : null, tls_expires: t ? t.expires : null, config_signing_key: desktopConfigs ? await desktopConfigs.signingKeyId() : null };
+  }
+  const enrollFails = new Map();
+  on('POST', '/v1/enroll', async (req) => {
+    if (!desktopConfigs) throw httpErr(404, 'not found');
+    const ip = clientIp(req); const now = Date.now(); const f = enrollFails.get(ip) || { n: 0, start: now };
+    if (now - f.start > 60e3) { f.n = 0; f.start = now; }
+    if (f.n >= 10) throw httpErr(429, 'too many enrollment attempts; wait a minute and retry');
+    try { return [200, await desktopConfigs.enroll(await readBody(req), ip)]; } catch (e) { if (e.status === 401 || e.status === 400) { f.n++; enrollFails.set(ip, f); } throw e; }
+  });
   on('GET', '/healthz', async () => { let dbOk = false; try { dbOk = await db.ping(); } catch (_) {} return [dbOk ? 200 : 503, { ok: dbOk, db: dbOk ? 'up' : 'down', version: pkg.version, uptimeSec: Math.round((Date.now() - started) / 1000) }]; });
-  on('GET', '/v1/info', async () => [200, { product: PRODUCT, productId: PRODUCT_ID, formerNames: FORMER_NAMES, version: pkg.version, schema: 2, ingestUrl: cfg.publicUrl + '/v1/ingest', tls: 'TLS 1.3 required' }]);
+  on('GET', '/v1/info', async () => [200, { product: PRODUCT, productId: PRODUCT_ID, formerNames: FORMER_NAMES, version: pkg.version, schema: 2, ingestUrl: cfg.publicUrl + '/v1/ingest', tls: 'TLS 1.3 required' , ...(await certInfo()) }]);
 
   // ---- device (Desktop app) API ----
   on('POST', '/v1/ingest', async (req) => { const key = await deviceKey(req); const body = await readBody(req); const r = await store.ingest(key, body, clientIp(req)); return [r.rejected.length && !r.stored && !r.duplicates ? 400 : 200, r]; });
@@ -144,6 +158,9 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
   on('POST', '/api/keys', async (req) => { const who = await need(req, 'admin'); return [201, await store.createKey(await readBody(req), who)]; });
   on('PATCH', '/api/keys/:id', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await store.renameKey(p.id, (await readBody(req)).name, who)]; });
   on('POST', '/api/keys/:id/revoke', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await store.revokeKey(p.id, who, (await readBody(req)).reason)]; });
+  on('GET', '/api/desktop-configs', async (req) => { await need(req, 'admin'); const t = desktopConfigs.tlsInfo(); return [200, { configs: await desktopConfigs.list(), tls: t, signerKeyId: await desktopConfigs.signingKeyId(), publicUrl: cfg.publicUrl, ingestUrl: cfg.publicUrl + '/v1/ingest' }]; });
+  on('POST', '/api/desktop-configs', async (req) => { const who = await need(req, 'admin'); return [201, await desktopConfigs.create(await readBody(req), who)]; });
+  on('POST', '/api/desktop-configs/:id/revoke', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await desktopConfigs.revoke(p.id, who)]; });
   on('POST', '/api/keys/:id/rotate', async (req, res, p) => { const who = await need(req, 'admin'); return [201, await store.rotateKey(p.id, who)]; });
   on('GET', '/api/backups', async (req) => { await need(req, 'content'); const st = await backups.status(); let objects = []; let listError = null; if (st.configured) { try { objects = await backups.list(); } catch (e) { listError = e.message; } } return [200, { ...st, objects, listError }]; });
   on('PUT', '/api/backups/settings', async (req) => { const who = await need(req, 'admin'); return [200, await backups.putSettings(await readBody(req), who)]; });

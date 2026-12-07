@@ -41,7 +41,9 @@ Then:
 
 1. Open the address and sign in as the super admin. Add the people who will manage the server under Settings, Users.
 2. Go to **API keys** and issue a key for each Desktop app.
-3. In GT Edge Desktop, open **Settings → Log**, turn it on, paste the server address and key, choose what to send and press **Test connection**.
+3. Connect GT Edge Desktop: in the console's **Connect Desktop** step, press **Create Desktop config** and send the file to the person (tell them the passphrase separately). In Desktop they choose **Import config** and it is set up in one click. You can still paste the address, an API key and the certificate fingerprint by hand.
+
+For Google Workspace sign-in, run `sudo ./install.sh --configure-sso` (see [docs/SSO.md](docs/SSO.md)).
 
 If you run the server in a virtual machine, set the VM's CPU type to **host** (Proxmox: Hardware, Processors, Type: host; KVM: host-passthrough). The embedded engine for streaming and archive reads needs the AVX2 CPU feature, which generic CPU types hide. The installer checks this first and tells you if it is missing.
 

@@ -29,10 +29,12 @@
 #   After install, any time:  sudo ./install.sh --validate                     check the whole installation, pass or fail per item
 #                             sudo ./install.sh --reset-admin [email]          new super admin password (shown once on this terminal)
 #                             sudo ./install.sh --add-user <email> <admin|auditor|security> [name]
+#                             sudo ./install.sh --desktop-config ["label"] [days]  encrypted, signed config file for GT Edge Desktop
+#                             sudo ./install.sh --configure-sso                 Google Workspace (or other OpenID Connect) sign-in
 #   Super admin at install:   OBS_ADMIN_EMAIL (default admin@gt-log.local)
 set -euo pipefail
 
-INSTALLER_VERSION="0.6.2"
+INSTALLER_VERSION="0.6.3"
 INSTALL_DIR=""          # default /opt/gt-log; an existing installation in /opt/gt-obs (before the rename) is kept in place
 STACK_NAME="gt-log"     # host names: compose project, /var/lib/<name>, /etc/<name>, LUKS mapper, tunnel; gt-obs on older installs
 MODE=""
@@ -66,7 +68,7 @@ ask() {  # ask "Question" default -> REPLY
 }
 yesno() { ask "$1 (y/n)" "${2:-y}"; [[ "$REPLY" =~ ^[Yy] ]]; }
 
-show_help() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
+show_help() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; }
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -79,6 +81,8 @@ parse_args() {
       --allow-no-avx2) ALLOW_NO_AVX2=true ;;
       --validate) ACTION=validate ;;
       --reset-admin) ACTION=reset-admin; [[ "${2:-}" != "" && "${2:-}" != -* ]] && { ACTION_ARGS=("$2"); shift; } ;;
+      --configure-sso) ACTION=configure-sso ;;
+      --desktop-config) ACTION=desktop-config; while [[ "${2:-}" != "" && "${2:-}" != -* && ${#ACTION_ARGS[@]} -lt 2 ]]; do ACTION_ARGS+=("$2"); shift; done ;;
       --add-user) ACTION=add-user; while [[ "${2:-}" != "" && "${2:-}" != -* && ${#ACTION_ARGS[@]} -lt 3 ]]; do ACTION_ARGS+=("$2"); shift; done ;;
       *) die "Unknown option: $1 (see --help)" ;;
     esac; shift
@@ -190,7 +194,7 @@ gen_secrets() {
     write_secret backup_keys "b$(date +%Y%m%d):$(openssl rand -base64 32)"
     NEW_BACKUP_KEY=true
   fi
-  for f in backup_s3_access_key_id backup_s3_secret_access_key; do [[ -e "$INSTALL_DIR/secrets/$f" ]] || write_secret "$f" ""; done
+  for f in backup_s3_access_key_id backup_s3_secret_access_key oidc_client_secret; do [[ -e "$INSTALL_DIR/secrets/$f" ]] || write_secret "$f" ""; done
   ok "Secrets generated (in $INSTALL_DIR/secrets, root only)"
 }
 
@@ -499,6 +503,8 @@ show_result() {
   echo ""
   echo "  Web console and Desktop address:  $PUBLIC_URL"
   echo "  Desktop apps send to:             $PUBLIC_URL/v1/ingest  (HTTPS, TLS 1.3)"
+  show_cert
+  echo "  Easiest way to connect a Desktop app: console, Connect Desktop, Create Desktop config (or sudo ./install.sh --desktop-config)"
   echo ""
   if [[ "${ADMIN_SHOWN:-false}" == "true" ]]; then
     echo "  Next step: open $PUBLIC_URL and sign in as ${ADMIN_EMAIL:-the super admin} with the password shown above (shown once; scroll up)."
@@ -526,7 +532,8 @@ show_result() {
 # Reads what install.sh wrote to .env so these actions work any time after the install.
 load_install() {
   [[ -f "$INSTALL_DIR/.env" && -f "$INSTALL_DIR/docker-compose.yml" ]] || die "No installation found in $INSTALL_DIR. Run: sudo ./install.sh"
-  local u; u=$(sed -n 's/^OBS_PUBLIC_URL=//p' "$INSTALL_DIR/.env" | tail -1); [[ -n "$u" ]] && PUBLIC_URL="$u"
+  local u; u=$(cat "$INSTALL_DIR/.env" "$INSTALL_DIR/secrets/sso.env" 2>/dev/null | sed -n 's/^OBS_PUBLIC_URL=//p' | tail -1 || true); [[ -n "$u" ]] && PUBLIC_URL="$u"
+  [[ -e "$INSTALL_DIR/secrets/oidc_client_secret" ]] || write_secret oidc_client_secret ""
   if grep -q '^OBS_TLS_CERT=' "$INSTALL_DIR/.env"; then MODE=ip; else MODE=cloudflare; fi
   PROFILE=(); [[ "$MODE" == "cloudflare" ]] && PROFILE=(--profile cloudflare)
   PORT=$(sed -n 's/^OBS_PUBLISHED_PORT=//p' "$INSTALL_DIR/.env" | tail -1); PORT="${PORT:-8088}"
@@ -576,7 +583,7 @@ validate_install() {
     if [[ -s "$crt" ]] && openssl x509 -in "$crt" -noout >/dev/null 2>&1; then
       local exp; exp=$(openssl x509 -in "$crt" -noout -enddate | cut -d= -f2)
       if openssl x509 -in "$crt" -noout -checkend 0 >/dev/null; then
-        if openssl x509 -in "$crt" -noout -checkend 2592000 >/dev/null; then v_pass "HTTPS certificate present, valid until $exp"; else v_warn "HTTPS certificate expires soon ($exp). Replace it before then."; fi
+        if openssl x509 -in "$crt" -noout -checkend 2592000 >/dev/null; then v_pass "HTTPS certificate present, valid until $exp, SHA-256 $(cert_fp "$crt")"; else v_warn "HTTPS certificate expires soon ($exp). Replace it before then."; fi
       else v_fail "HTTPS certificate has expired ($exp)" "Put a new server.crt and server.key in $INSTALL_DIR/certs/https and run: docker compose up -d"; fi
     else v_fail "HTTPS certificate is missing or unreadable" "$crt"; fi
   fi
@@ -647,15 +654,116 @@ add_user_cli() {
   ok "Added $email as $role"
 }
 
+# SHA-256 fingerprint of the HTTPS certificate, as Desktop shows it (0.6.3)
+cert_fp() { openssl x509 -in "$1" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2; }
+show_cert() {
+  local crt="$INSTALL_DIR/certs/https/server.crt"
+  [[ "$MODE" == "ip" && -s "$crt" ]] || return 0
+  echo "  HTTPS certificate (compare it with what GT Edge Desktop shows):"
+  echo "    SHA-256:  $(cert_fp "$crt")"
+  echo "    Subject:  $(openssl x509 -in "$crt" -noout -subject 2>/dev/null | sed 's/^subject= *//')"
+  echo "    Valid to: $(openssl x509 -in "$crt" -noout -enddate 2>/dev/null | cut -d= -f2)"
+}
+
+# Encrypted, signed config file for GT Edge Desktop (no API key inside: a one-time enrollment code). Saved root-only in
+# $INSTALL_DIR/desktop-configs; a generated passphrase is shown once on this terminal. docs/DESKTOP_CONFIG.md
+desktop_config_cli() {
+  local label="${ACTION_ARGS[0]:-}" days="${ACTION_ARGS[1]:-7}" out pw dir="$INSTALL_DIR/desktop-configs" name gen
+  [[ -n "$label" ]] || { ask "Who or which computer is the config for" ""; label="$REPLY"; }
+  [[ -n "$label" ]] || die "A label is required"
+  [[ "$days" =~ ^[0-9]+$ && $days -ge 1 && $days -le 30 ]] || die "Days must be 1 to 30"
+  pw="${GTLOG_CONFIG_PASSPHRASE:-}"
+  if [[ -z "$pw" ]] && ! $UNATTENDED; then read -r -s -p "Passphrase (at least 12 characters; press Enter to generate one): " pw; echo ""; fi
+  # the passphrase goes on stdin, never on a command line
+  out=$(printf '%s' "$pw" | dc exec -T app node src/cli.js desktop-config "$label" "$days" --passphrase-stdin 2>&1) || die "Could not create the config: $out"
+  pw=""
+  mkdir -p "$dir"; chmod 700 "$dir"
+  name=$(jq -r .fileName <<<"$out"); ( umask 077; jq -r .file <<<"$out" > "$dir/$name" ); chmod 600 "$dir/$name"
+  ok "Desktop config saved: $dir/$name (valid until $(jq -r .expires <<<"$out"), works once)"
+  gen=$(jq -r '.passphrase // empty' <<<"$out")
+  if [[ -n "$gen" ]]; then show_once "$(printf '\n  ================ DESKTOP CONFIG PASSPHRASE (shown once) ================\n    File:        %s\n    Passphrase:  %s\n    Send the file, and tell the passphrase separately (phone or in person).\n  =========================================================================\n' "$dir/$name" "$gen")" "$gen"; else echo "  Passphrase: the one you typed."; fi
+  echo "  In GT Edge Desktop: Observability, GT Log Server, Import config."
+}
+
+# Google Workspace (or other OpenID Connect) sign-in for the web console (0.6.3). Settings go to secrets/sso.env and the
+# client secret to secrets/oidc_client_secret (root-only directory); the installer keeps both when it is run again.
+# Never creates anything at Google: you create the OAuth client and paste its ID and secret here.
+configure_sso() {
+  local host cur_host domain cid csec issuer="${OBS_OIDC_ISSUER:-https://accounts.google.com}" pname="${OBS_OIDC_PROVIDER_NAME:-Google Workspace}" port url d="$INSTALL_DIR/certs/https" def_host
+  cur_host=$(sed -E 's#^https://([^/:]+).*#\1#' <<<"$PUBLIC_URL")
+  echo ""; info "Single sign-on with Google Workspace"
+  echo "  Google only accepts a host name that ends in a public domain (like logs.gtedge.ai), not an IP address."
+  echo "  Point that name at this server in your DNS (an internal DNS record is fine) before you sign in."
+  def_host="${OBS_SSO_HOSTNAME:-}"; [[ -z "$def_host" && ! "$cur_host" =~ ^[0-9.]+$ ]] && def_host="$cur_host"
+  ask "Host name for this server" "${def_host:-logs.gtedge.ai}"; host="${REPLY,,}"
+  [[ "$host" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ && ! "$host" =~ ^[0-9.]+$ ]] || die "\"$host\" is not a host name Google accepts (it needs a public domain such as .ai or .com, not an IP address)"
+  if [[ "$MODE" == "ip" ]]; then port=":8088"; else port=""; fi
+  url="https://$host$port"
+  if [[ "$MODE" == "ip" ]]; then
+    if ! openssl x509 -in "$d/server.crt" -noout -checkhost "$host" 2>/dev/null | grep -q "does match"; then
+      echo "  The HTTPS certificate does not cover $host yet."
+      if yesno "Create a new self-signed certificate for $host (it also keeps $cur_host)? Desktop apps then need the new fingerprint." "y"; then
+        local san="DNS:$host" ts; ts=$(date +%s)
+        if [[ "$cur_host" =~ ^[0-9.]+$ ]]; then san="$san,IP:$cur_host"; elif [[ -n "$cur_host" && "$cur_host" != "$host" ]]; then san="$san,DNS:$cur_host"; fi
+        if [[ -s "$d/server.crt" ]]; then cp -p "$d/server.crt" "$d/server.crt.bak.$ts"; cp -p "$d/server.key" "$d/server.key.bak.$ts"; fi
+        openssl req -x509 -newkey rsa:3072 -nodes -days 825 -subj "/CN=$host" -addext "subjectAltName=$san" -addext "extendedKeyUsage=serverAuth" -keyout "$d/server.key" -out "$d/server.crt" 2>/dev/null
+        chown 1000:1000 "$d/server.key"; chmod 600 "$d/server.key"; chmod 644 "$d/server.crt"
+        ok "New certificate for $host (and $cur_host). SHA-256: $(cert_fp "$d/server.crt")"
+      else
+        local c k; ask "Path to your certificate for $host (PEM, full chain)" ""; c="$REPLY"; ask "Path to its private key (PEM)" ""; k="$REPLY"
+        [[ -s "$c" && -s "$k" ]] || die "Certificate or key file not found"
+        cp "$c" "$d/server.crt"; cp "$k" "$d/server.key"; chown 1000:1000 "$d/server.key"; chmod 600 "$d/server.key"; chmod 644 "$d/server.crt"
+      fi
+    else ok "The HTTPS certificate already covers $host"; fi
+  fi
+  echo ""
+  echo "  In Google Cloud console (APIs & Services, Credentials, Create credentials, OAuth client ID, type Web application)"
+  echo "  add exactly this Authorized redirect URI:"
+  echo ""
+  echo "      $url/auth/oidc/callback"
+  echo ""
+  echo "  (Set the OAuth consent screen to Internal so only your Workspace accounts can use it.)"
+  cid="${OBS_OIDC_CLIENT_ID:-}"; [[ -n "$cid" ]] || { ask "Client ID (ends in .apps.googleusercontent.com)" ""; cid="$REPLY"; }
+  [[ "$cid" =~ ^[A-Za-z0-9._-]+$ ]] || die "That does not look like a client ID"
+  csec="${OBS_OIDC_CLIENT_SECRET:-}"; if [[ -z "$csec" ]]; then read -r -s -p "Client secret (not shown): " csec; echo ""; fi
+  [[ -n "$csec" ]] || die "The client secret is required"
+  domain="${OBS_SSO_DOMAIN:-}"; [[ -n "$domain" ]] || { ask "Allowed email domain" "gtedge.ai"; domain="${REPLY,,}"; }
+  [[ "$domain" =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || die "\"$domain\" is not a domain"
+  write_secret oidc_client_secret "$csec"; csec=""
+  ( umask 077; {
+    echo "# written by install.sh --configure-sso $(date -Iseconds). The client secret is in secrets/oidc_client_secret."
+    echo "OBS_PUBLIC_URL=$url"
+    echo "OBS_OIDC_ISSUER=$issuer"
+    echo "OBS_OIDC_CLIENT_ID=$cid"
+    echo "OBS_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc_client_secret"
+    echo "OBS_OIDC_PROVIDER_NAME=$pname"
+    echo "OBS_OIDC_ALLOWED_DOMAINS=$domain"
+    echo "OBS_OIDC_DOMAIN_ROLE=approval"
+  } > "$INSTALL_DIR/secrets/sso.env" ); chmod 600 "$INSTALL_DIR/secrets/sso.env"
+  PUBLIC_URL="$url"
+  ok "Single sign-on settings saved (secrets/sso.env, secret in secrets/oidc_client_secret, root only)"
+  info "Restarting the server with the new settings"
+  dc up -d >/dev/null 2>&1 || dc up -d
+  wait_healthy "${PROFILE[@]}"
+  echo ""
+  ok "Google sign-in is on: open $url and press \"Sign in with $pname\"."
+  echo "  People from $domain who are not users yet are added as \"waiting for approval\" on their first sign-in."
+  echo "  Approve them in Settings, Users and roles (choose the role, press Approve). The super admin password and the"
+  echo "  setup token keep working as emergency sign-ins."
+  show_cert
+}
+
 menu() {
   echo "What would you like to do?"
   echo "  1) Install or upgrade"
   echo "  2) Validate the installation (checks everything, can be run any time)"
   echo "  3) Show a new super admin password (resets it)"
   echo "  4) Add a user"
-  echo "  5) Quit"
+  echo "  5) Create a GT Edge Desktop config file"
+  echo "  6) Set up Google Workspace sign-in"
+  echo "  7) Quit"
   ask "Choose" "1"
-  case "$REPLY" in 2) ACTION=validate ;; 3) ACTION=reset-admin ;; 4) ACTION=add-user ;; 5) exit 0 ;; *) ACTION="" ;; esac
+  case "$REPLY" in 2) ACTION=validate ;; 3) ACTION=reset-admin ;; 4) ACTION=add-user ;; 5) ACTION=desktop-config ;; 6) ACTION=configure-sso ;; 7) exit 0 ;; *) ACTION="" ;; esac
 }
 
 run_action() {
@@ -666,6 +774,8 @@ run_action() {
     validate) validate_install ;;
     reset-admin) setup_admin "${ACTION_ARGS[0]:-}" ;;
     add-user) add_user_cli ;;
+    desktop-config) desktop_config_cli ;;
+    configure-sso) configure_sso ;;
   esac
 }
 

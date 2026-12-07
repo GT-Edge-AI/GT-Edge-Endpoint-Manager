@@ -26,7 +26,7 @@ test('install.sh: super admin creation, --validate, --reset-admin and --add-user
   try {
     const url = `https://127.0.0.1:${s.port}`;
     fs.writeFileSync(path.join(dir, '.env'), `OBS_PUBLIC_URL=${url}\nOBS_TLS_CERT=/https/server.crt\nOBS_TLS_KEY=/https/server.key\nOBS_PUBLISHED_PORT=${s.port}\n`);
-    const env = { ROOT: root, OBS_PORT: String(s.port), OBS_TLS_CERT: '/x', OBS_TLS_KEY: '/y', DATABASE_URL: h.TEST_DB, OBS_DB_SSLMODE: 'disable', OBS_ADMIN_TOKEN: h.ADMIN, OBS_ENCRYPTION_KEYS: h.ENC, OBS_ADMIN_EMAIL: 'tom@gtedge.ai' };
+    const env = { ROOT: root, OBS_PORT: String(s.port), OBS_TLS_CERT: path.join(dir, 'certs/https/server.crt'), OBS_TLS_KEY: path.join(dir, 'certs/https/server.key'), OBS_PUBLIC_URL: url, DATABASE_URL: h.TEST_DB, OBS_DB_SSLMODE: 'disable', OBS_ADMIN_TOKEN: h.ADMIN, OBS_ENCRYPTION_KEYS: h.ENC, OBS_ADMIN_EMAIL: 'tom@gtedge.ai' };
     const pre = `source ./install.sh; ${STUB}; UNATTENDED=true; INSTALL_DIR='${dir}'; STACK_NAME=gt-log; load_install;`;
     // 1. create the super admin: password is NOT in stdout/stderr, it is in the root-only file (no terminal here)
     const a = await sh(`${pre} ADMIN_SHOWN=false; setup_admin; echo DONE`, env);
@@ -54,6 +54,29 @@ test('install.sh: super admin creation, --validate, --reset-admin and --add-user
     // 5. add a user with a role, list, disable
     const au = await sh(`${pre} ACTION_ARGS=(viewer@gtedge.ai auditor "A Viewer"); add_user_cli; ( cd "$ROOT" && node src/cli.js list-users ); ( cd "$ROOT" && node src/cli.js disable-user viewer@gtedge.ai )`, env);
     assert.equal(au.status, 0, au.stdout + au.stderr); assert.match(au.stdout, /Added viewer@gtedge\.ai as auditor/); assert.match(au.stdout, /viewer@gtedge\.ai\tauditor\tactive/); assert.match(au.stdout, /DISABLED viewer@gtedge\.ai/);
+    assert.match(v.stdout, /HTTPS certificate present, valid until .*, SHA-256 ([0-9A-F]{2}:){31}[0-9A-F]{2}/);
+    // 5b. Desktop config from the installer: file saved root-only, generated passphrase not in stdout (no terminal: root-only file)
+    fs.rmSync(pwFile, { force: true });
+    const dcfg = await sh(`${pre} ACTION_ARGS=("Lab PC" 3); desktop_config_cli`, env);
+    assert.equal(dcfg.status, 0, dcfg.stdout + dcfg.stderr);
+    const cfgFile = path.join(dir, 'desktop-configs', 'GT-Log-Lab-PC.gtlogcfg'); assert.equal(fs.statSync(cfgFile).mode & 0o777, 0o600);
+    const pass = fs.readFileSync(pwFile, 'utf8').trim(); assert.ok(!(dcfg.stdout + dcfg.stderr).includes(pass));
+    const opened = await require('../src/desktopconfig').openConfig(fs.readFileSync(cfgFile, 'utf8'), pass);
+    assert.equal(opened.payload.label, 'Lab PC'); assert.match(opened.payload.server.tlsSha256, /^[0-9a-f]{64}$/);
+    // typed passphrase goes through stdin
+    const typed = await sh(`${pre} GTLOG_CONFIG_PASSPHRASE='typed passphrase 123'; ACTION_ARGS=("Lab PC 2"); desktop_config_cli`, env);
+    assert.equal(typed.status, 0, typed.stdout + typed.stderr); await require('../src/desktopconfig').openConfig(fs.readFileSync(path.join(dir, 'desktop-configs', 'GT-Log-Lab-PC-2.gtlogcfg'), 'utf8'), 'typed passphrase 123');
+    // 5c. --configure-sso: host name, new certificate that keeps the IP, settings root-only, secret never printed
+    const SECRET = 'GOCSPX-test-secret-' + Math.random().toString(36).slice(2);
+    const sso = await sh(`${pre} chown() { :; }; PUBLIC_URL='https://10.32.1.22:8088'; configure_sso`, { ...env, OBS_SSO_HOSTNAME: 'logs.gtedge.ai', OBS_OIDC_CLIENT_ID: '123-abc.apps.googleusercontent.com', OBS_OIDC_CLIENT_SECRET: SECRET, OBS_SSO_DOMAIN: 'gtedge.ai' });
+    assert.equal(sso.status, 0, sso.stdout + sso.stderr);
+    assert.match(sso.stdout, /https:\/\/logs\.gtedge\.ai:8088\/auth\/oidc\/callback/); assert.ok(!(sso.stdout + sso.stderr).includes(SECRET));
+    assert.equal(fs.readFileSync(path.join(dir, 'secrets/oidc_client_secret'), 'utf8'), SECRET);
+    const ssoEnv = fs.readFileSync(path.join(dir, 'secrets/sso.env'), 'utf8'); assert.equal(fs.statSync(path.join(dir, 'secrets/sso.env')).mode & 0o777, 0o600);
+    for (const l of ['OBS_PUBLIC_URL=https://logs.gtedge.ai:8088', 'OBS_OIDC_ISSUER=https://accounts.google.com', 'OBS_OIDC_CLIENT_ID=123-abc.apps.googleusercontent.com', 'OBS_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc_client_secret', 'OBS_OIDC_ALLOWED_DOMAINS=gtedge.ai', 'OBS_OIDC_DOMAIN_ROLE=approval']) assert.ok(ssoEnv.includes(l), l);
+    assert.ok(!ssoEnv.includes(SECRET));
+    const san = new (require('crypto').X509Certificate)(fs.readFileSync(path.join(dir, 'certs/https/server.crt'))).subjectAltName; assert.match(san, /DNS:logs\.gtedge\.ai/); assert.match(san, /IP Address:10\.32\.1\.22/);
+    const badHost = await sh(`${pre} configure_sso`, { ...env, OBS_SSO_HOSTNAME: '10.32.1.22' }); assert.notEqual(badHost.status, 0); assert.match(badHost.stdout + badHost.stderr, /not a host name Google accepts/);
     // 6. validate fails clearly when the server is down
     await s.stop();
     const down = await sh(`${pre} validate_install`, env); assert.equal(down.status, 1); assert.match(down.stdout, /FAIL/); assert.match(down.stdout, /check\(s\) failed/);

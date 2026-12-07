@@ -1,0 +1,139 @@
+# GT Edge Desktop config files (0.6.3)
+
+The easiest and safest way to connect a GT Edge Desktop app: the admin creates an **encrypted, signed config file** in the console (Connect Desktop, or Settings, API keys, **Create Desktop config**) or with `sudo ./install.sh --desktop-config`. Desktop imports it (Observability, GT Log Server, **Import config**), shows who signed it and the server certificate, and sets everything up in one click: the address, the certificate pin, the approval of the host for US Business, what to send and its own API key.
+
+The file holds **no API key**. It holds a one-time enrollment code that Desktop exchanges for its own key on first connect. The code expires (1 hour to 30 days, 7 days by default), works once, can be revoked before use, and every step is in the audit log. The passphrase is never stored by the server: send the file and tell the passphrase separately.
+
+The manual path stays: paste the address, an API key and the certificate fingerprint (shown in Connect Desktop, in `sudo ./install.sh --validate` and at `GET /v1/info`).
+
+## 1. What the admin does (Log Server console)
+
+Connect Desktop step / Settings > API keys > "Create Desktop config":
+label (who or which computer), passphrase (admin types one, min 12 chars, or presses "Generate" for a 24-char one),
+validity (default 7 days, 1 hour to 30 days), what to send (checkboxes, defaults below). The server returns a file
+`GT-Log-<label>.gtlogcfg` (download) and shows the passphrase once. The admin sends the file and tells the passphrase
+separately (out of band). CLI equivalent: `sudo ./install.sh --desktop-config` (or `gt-log desktop-config` in the app container).
+
+The file contains NO API key. It contains a one-time enrollment token that Desktop exchanges for its own API key.
+
+## 2. File format (UTF-8 JSON, file extension .gtlogcfg, MIME application/vnd.gtedge.gtlogcfg+json)
+
+```json
+{
+  "gtlogcfg": 1,
+  "aad": "<string: the header, itself a JSON document, see 2.1>",
+  "ct": "<base64url, no padding: AES-256-GCM ciphertext followed by the 16-byte tag>",
+  "sig": "<base64url, no padding: 64-byte Ed25519 signature, see 3>"
+}
+```
+
+Unknown top-level fields: ignore. `gtlogcfg` other than 1: refuse ("made by a newer Log Server").
+
+### 2.1 Header (`aad`, readable before the passphrase is entered)
+
+`aad` is a STRING holding JSON, so the signed and authenticated bytes are exactly those characters (no canonicalisation).
+Desktop parses it to show the confirm screen before decrypting.
+
+```json
+{
+  "type": "gt-log-desktop-config",
+  "created": "2026-12-07T17:50:00.000Z",
+  "expires": "2026-12-14T17:50:00.000Z",
+  "host": "10.32.1.22",
+  "port": 8088,
+  "label": "Tom's MacBook",
+  "kdf": { "alg": "scrypt", "N": 131072, "r": 8, "p": 1, "dkLen": 32, "salt": "<base64url 16 bytes>" },
+  "enc": { "alg": "A256GCM", "iv": "<base64url 12 bytes>" },
+  "signer": { "alg": "Ed25519", "publicKey": "<base64url of the raw 32-byte public key>", "keyId": "<sha256 hex (lowercase) of the raw 32-byte public key>" },
+  "tlsSha256": "<64 lowercase hex, SHA-256 of the server's leaf certificate DER; null when the server has a publicly trusted certificate>"
+}
+```
+
+## 3. Crypto (exact)
+
+Signature (encrypt-then-sign, checked BEFORE asking for the passphrase):
+- signed bytes = UTF8("GTLOGCFG1") || 0x00 || UTF8(aad) || 0x00 || base64url_decode(ct)
+- Ed25519 (RFC 8032, pure, no prehash) with header.signer.publicKey.
+- Node: crypto.verify(null, bytes, {key: Buffer.concat([Buffer.from('302a300506032b6570032100','hex'), raw32]), format:'der', type:'spki'}, sig)
+- Also check sha256(raw32) hex == header.signer.keyId. Bad signature or keyId: refuse, "This file was changed or is not from a GT Log Server".
+
+Key derivation: key = scrypt(passphrase, salt, N=131072 (2^17), r=8, p=1, dkLen=32)
+- passphrase = UTF-8 of the string after Unicode NFC normalisation, no trimming.
+- Node: crypto.scrypt(pw, salt, 32, {N:131072, r:8, p:1, maxmem: 256*1024*1024}). Desktop must read N/r/p from the header,
+  and refuse N > 2^20, r > 16, p > 4 (denial-of-service guard) or N < 2^14.
+
+Decryption: AES-256-GCM, key from scrypt, iv = header.enc.iv (12 bytes), additional authenticated data = UTF8(aad),
+tag = last 16 bytes of base64url_decode(ct). Tag failure: "Wrong passphrase, or the file was changed".
+
+After decrypting, Desktop checks: payload.signerKeyId == header.signer.keyId, payload.server.host == header.host,
+payload.server.port == header.port, payload.server.tlsSha256 == header.tlsSha256, now < header.expires. Any mismatch: refuse.
+
+## 4. Payload (decrypted, UTF-8 JSON)
+
+```json
+{
+  "type": "gt-log-desktop-config",
+  "v": 1,
+  "signerKeyId": "<same as header.signer.keyId>",
+  "server": {
+    "url": "https://10.32.1.22:8088",
+    "ingestUrl": "https://10.32.1.22:8088/v1/ingest",
+    "host": "10.32.1.22",
+    "port": 8088,
+    "tlsSha256": "<64 lowercase hex or null>",
+    "tlsSubject": "CN=10.32.1.22",
+    "tlsExpires": "2029-03-11T16:34:00.000Z"
+  },
+  "pin": { "usBusinessApprovedHost": "10.32.1.22", "reason": "GT Log Server telemetry (config file)" },
+  "enrollment": {
+    "url": "https://10.32.1.22:8088/v1/enroll",
+    "token": "gtenr_<43 base64url chars>",
+    "expires": "2026-12-14T17:50:00.000Z"
+  },
+  "telemetry": {
+    "enabled": true,
+    "conversations": true,
+    "systemEvents": true,
+    "systemEventLevel": "warn",
+    "accessLogs": true,
+    "modelChanges": true
+  },
+  "label": "Tom's MacBook"
+}
+```
+
+systemEventLevel is one of debug | info | warn | error. Unknown payload fields: ignore.
+
+## 5. Enrollment API (server)
+
+POST {enrollment.url}   (HTTPS, TLS 1.3; Desktop MUST pin enrollment against tlsSha256 when it is not null)
+Request body (JSON):
+```json
+{ "token": "gtenr_...", "device": { "id": "<Desktop device id>", "name": "Tom's MacBook", "hostname": "toms-mbp", "platform": "darwin", "arch": "arm64", "app": { "name": "GT Edge Desktop", "version": "4.3.65" } } }
+```
+200 response:
+```json
+{ "ok": true, "apiKey": "gtobs_...", "keyName": "Tom's MacBook", "ingestUrl": "https://10.32.1.22:8088/v1/ingest", "serverTime": "..." }
+```
+Errors (JSON {"ok":false,"error":"..."}):
+- 401 "this enrollment token is not valid, was already used, was revoked or has expired" (one message for all, on purpose)
+- 400 bad request body; 429 too many attempts (10 failed per minute per IP); 426 not TLS.
+Rules: the token works ONCE; it is stored only as a SHA-256 hash; it expires at enrollment.expires; an admin can revoke it in
+Settings > API keys (Desktop configs list) before use. Create, use, failed use and revoke are written to the audit log.
+The created API key is tied to device.id when given and is named after the config label. Desktop stores apiKey in the OS
+keychain exactly as a typed key; the token is then useless.
+
+## 6. GET /v1/info (unauthenticated) gains, from 0.6.3
+
+```json
+{ "product": "GT Log Server", "version": "0.6.3", "tls_sha256": "<64 lowercase hex or null>", "tls_subject": "CN=...", "tls_expires": "...", "config_signing_key": "<signer keyId>" }
+```
+Hints only. Trust comes from the handshake fingerprint compared with the config file (or confirmed by the user on the manual path).
+After enrolling, Desktop may compare config_signing_key with header.signer.keyId and warn if different.
+
+## 7. Desktop confirm screen (suggested)
+
+Before passphrase: "Config for <label> from GT Log Server at <host>:<port>, expires <date>. Signed by key <first 16 hex of keyId>".
+After passphrase: server, certificate fingerprint (grouped), what will be sent, "Approve <host> for US Business", one button
+"Connect". On Connect: approve host (audited), pin tlsSha256, connect and compare live cert SHA-256 with tlsSha256
+(mismatch: refuse, show both), POST /v1/enroll, store key, turn sending on, Test connection, write an audit record on import.

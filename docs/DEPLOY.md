@@ -57,6 +57,15 @@ At the end of an install the super admin's address, username and password are sh
 
 Once signed in, the super admin adds the people who manage the server under **Settings, Users**: add (a temporary password is shown once), change role, disable and re-enable, reset password. Roles: `admin` (manages the server, users, keys, settings and sees everything), `auditor` (search, verify, export, read conversation text) and `security` (events and access logs, no conversation text). Users can also sign in with single sign-on, see [SSO.md](SSO.md); the role set for their email applies.
 
+### Connect Desktop apps and Google sign-in (0.6.3)
+
+```bash
+sudo ./install.sh --desktop-config ["Tom's MacBook"] [days]   # encrypted, signed config file for GT Edge Desktop (or in the console)
+sudo ./install.sh --configure-sso                            # Google Workspace sign-in, with admin approval of new people
+```
+
+The config file is saved in `desktop-configs/` (root only) and holds no API key, only a one-time enrollment code. Details: [DESKTOP_CONFIG.md](DESKTOP_CONFIG.md) and [SSO.md](SSO.md). The HTTPS certificate fingerprint is shown at the end of the install, in `--validate` and in the console's Connect Desktop step.
+
 ### If the installer says the server is not healthy
 
 Check the server yourself. In IP / LAN mode (HTTPS, self-signed certificate) run `curl -k https://<server IP>:8088/healthz`; behind the Cloudflare Tunnel run `curl http://127.0.0.1:8088/healthz`. A healthy server answers `{"ok":true,"db":"up",...}`. Installers before 0.6.2 probed with the wrong scheme and could report a working server as unhealthy; `git pull` and re-run `sudo ./install.sh` (it keeps your volume, secrets and certificates).

@@ -176,6 +176,7 @@ async function audit() {
 }
 
 async function keys() {
+  renderDesktopConnect($('#desktop-connect')).catch(() => {});
   const r = await api('GET', '/api/keys');
   $('#keys-table tbody').innerHTML = r.keys.map((k) => `<tr><td><b>${esc(k.name)}</b>${k.note ? `<div class="muted small">${esc(k.note)}</div>` : ''}</td><td><code>${esc(k.prefix)}…</code></td><td>${esc(k.device_name || k.hostname || k.device_id || 'not used yet')}</td><td>${esc(when(k.created_at))}</td><td>${esc(ago(k.last_used_at))}${k.last_ip ? `<div class="muted small">${esc(k.last_ip)}</div>` : ''}</td>
     <td>${k.revoked_at ? `<span class="pill bad">revoked</span><div class="muted small">${esc(when(k.revoked_at))}</div>` : '<span class="pill ok">active</span>'}</td>
@@ -429,14 +430,14 @@ async function renderUsers(el) {
       <td>${esc(u.email)}</td><td>${esc(u.name || '')}</td>
       <td><select data-act="role">${Object.keys(ROLE_HELP).map((k) => `<option ${k === u.role ? 'selected' : ''}>${k}</option>`).join('')}</select></td>
       <td>${u.local ? 'password' : 'single sign-on'}</td><td>${esc(u.lastLoginAt ? when(u.lastLoginAt) : 'never')}</td>
-      <td>${u.disabled ? '<span class="pill bad">disabled</span>' : u.locked ? '<span class="pill warn">locked</span>' : u.mustChange ? '<span class="pill">temporary password</span>' : pill(true, 'active', '')}</td>
-      <td>${u.local ? '<button class="btn small" data-act="reset">Reset password</button> ' : ''}<button class="btn small ${u.disabled ? '' : 'danger'}" data-act="toggle">${u.disabled ? 'Enable' : 'Disable'}</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No users yet.</td></tr>'}</tbody></table>`;
+      <td>${u.pending ? '<span class="pill warn">waiting for approval</span>' : u.disabled ? '<span class="pill bad">disabled</span>' : u.locked ? '<span class="pill warn">locked</span>' : u.mustChange ? '<span class="pill">temporary password</span>' : pill(true, 'active', '')}</td>
+      <td>${u.local ? '<button class="btn small" data-act="reset">Reset password</button> ' : ''}<button class="btn small ${u.pending ? 'primary' : u.disabled ? '' : 'danger'}" data-act="toggle">${u.pending ? 'Approve' : u.disabled ? 'Enable' : 'Disable'}</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No users yet.</td></tr>'}</tbody></table>`;
   const showTemp = (email, pw) => { const shown = el.querySelector('[data-shown]'); shown.classList.remove('hidden'); shown.innerHTML = `Temporary password for <b>${esc(email)}</b> (shown once; give it to them privately):<br><code class="big">${esc(pw)}</code>`; };
   el.querySelector('[data-form=add]').addEventListener('submit', async (e) => { e.preventDefault(); const f = e.target;
     try { const c = await api('POST', '/api/users', { email: f.email.value, name: f.name.value, role: f.role.value, sso: f.sso.checked }); await renderUsers(el); if (c.temporaryPassword) showTemp(c.user.email, c.temporaryPassword); else say(el, 'Added. They sign in with single sign-on.'); } catch (err) { say(el, err.message, true); } });
   el.querySelectorAll('tr[data-email]').forEach((tr) => { const email = tr.dataset.email; const path = '/api/users/' + encodeURIComponent(email);
     tr.querySelector('[data-act=role]').addEventListener('change', async (e) => { try { await api('PATCH', path, { role: e.target.value }); say(el, `${email} is now ${e.target.value}.`); } catch (err) { say(el, err.message, true); renderUsers(el); } });
-    tr.querySelector('[data-act=toggle]').addEventListener('click', async (e) => { const dis = e.target.textContent === 'Disable'; if (dis && !confirm(`Disable ${email}? They are signed out everywhere.`)) return; try { await api('PATCH', path, { disabled: dis }); await renderUsers(el); } catch (err) { say(el, err.message, true); } });
+    tr.querySelector('[data-act=toggle]').addEventListener('click', async (e) => { const dis = e.target.textContent === 'Disable'; if (e.target.textContent === 'Approve' && !confirm(`Approve ${email} with the role ${tr.querySelector('[data-act=role]').value}?`)) return; if (dis && !confirm(`Disable ${email}? They are signed out everywhere.`)) return; try { await api('PATCH', path, { disabled: dis }); await renderUsers(el); } catch (err) { say(el, err.message, true); } });
     const rs = tr.querySelector('[data-act=reset]'); if (rs) rs.addEventListener('click', async () => { if (!confirm(`Give ${email} a new temporary password?`)) return; try { const r2 = await api('POST', path + '/reset-password'); await renderUsers(el); showTemp(email, r2.temporaryPassword); } catch (err) { say(el, err.message, true); } });
   });
 }
@@ -455,9 +456,9 @@ async function renderSso(el) {
       ${field('clientId', 'Client ID', v.clientId)}
       <label class="field">Client secret${lockNote(L.clientSecret)}<input name="clientSecret" type="password" placeholder="${v.secretSet ? 'saved (leave empty to keep it)' : 'client secret'}" ${L.clientSecret ? 'disabled' : ''} autocomplete="new-password"></label>
       ${field('allowedDomains', 'Allowed email domains (comma separated)', (v.allowedDomains || []).join(', '), 'example.com')}
-      <label class="field">Role for people from these domains<select name="domainRole">${['auditor', 'security', 'admin'].map((k) => `<option ${k === v.domainRole ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+      <label class="field">Role for people from these domains<select name="domainRole">${[['approval', 'ask me to approve each new person (recommended)'], ['auditor', 'auditor'], ['security', 'security'], ['admin', 'admin']].map(([k, l]) => `<option value="${k}" ${k === v.domainRole ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     </form>
-    <p class="muted small">People listed under Users and roles get the role set there. Anyone else from an allowed domain gets the role above. Everyone else is refused.</p>
+    <p class="muted small">People listed under Users and roles get the role set there. With approval, anyone else from an allowed domain appears under Users and roles as waiting for approval after their first sign-in; choose a role and press Approve. Everyone else is refused.</p>
     <p><button class="btn" data-act="test" type="button">Test provider</button> <button class="btn primary" data-act="save" type="button">Save</button> ${v.enabled ? '<button class="btn danger" data-act="off" type="button">Turn off</button>' : ''} <span class="msg muted"></span></p>`;
   const f = el.querySelector('form');
   const body = () => { const b = {}; for (const i of f.querySelectorAll('input,select')) if (!i.disabled && (i.value || i.name !== 'clientSecret')) b[i.name] = i.value; return b; };
@@ -500,14 +501,68 @@ async function systemStatus() {
   $$('#status [data-goto]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); currentSub = a.dataset.goto; show('settings'); }));
 }
 
+
+// ---- Connect GT Edge Desktop (0.6.3): certificate fingerprint, encrypted signed config file, manual path ----
+const fpGroup = (hex) => (hex ? hex.toUpperCase().match(/.{2}/g).join(':') : '');
+function downloadText(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+async function renderDesktopConnect(el, { inWizard = false } = {}) {
+  const d = await api('GET', '/api/desktop-configs');
+  const t = d.tls;
+  const cert = t ? `<div class="kv"><span class="muted">Certificate SHA-256</span><code>${esc(fpGroup(t.sha256))}</code><span class="muted">Subject</span><span>${esc(t.subject)}</span><span class="muted">Valid until</span><span>${esc(when(t.expires))}</span></div>
+      <p><button class="btn small" type="button" data-act="copyfp">Copy fingerprint</button> <span class="muted small">Desktop shows the same value when it connects. They must match.</span></p>`
+    : '<p class="muted">This server uses a publicly trusted certificate (Cloudflare), so Desktop needs no fingerprint.</p>';
+  const states = { waiting: 'waiting', used: 'connected', expired: 'expired', revoked: 'revoked' };
+  el.innerHTML = `<h3>${inWizard ? 'Connect GT Edge Desktop' : 'Connect a GT Edge Desktop app'}</h3>
+    <p><b>Recommended: a config file.</b> Desktop imports it and is fully set up in one click: address, certificate, approval for US Business, what to send and its own API key. The file is encrypted with a passphrase and signed by this server, and it holds no API key, only a one-time code that expires.</p>
+    <form class="form-grid" data-form="cfg">
+      <label class="field">Who or which computer is it for<input name="label" required placeholder="Tom's MacBook"></label>
+      <label class="field">Passphrase (leave empty to generate a strong one)<input name="passphrase" type="password" autocomplete="new-password" minlength="12" placeholder="at least 12 characters"></label>
+      <label class="field">Valid for<select name="days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></label>
+      <label class="field">What to send<span class="row"><label class="row"><input type="checkbox" name="conversations" checked> conversations</label> <label class="row"><input type="checkbox" name="systemEvents" checked> system events</label> <label class="row"><input type="checkbox" name="accessLogs" checked> access logs</label> <label class="row"><input type="checkbox" name="modelChanges" checked> model changes</label></span></label>
+    </form>
+    <p><button class="btn primary" type="button" data-act="mkcfg">Create Desktop config</button> <span class="msg muted"></span></p>
+    <div class="notice-box hidden" data-cfg-shown></div>
+    ${d.configs.length ? `<table><thead><tr><th>For</th><th>Created</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>${d.configs.slice(0, 20).map((c) => `<tr><td>${esc(c.label)}</td><td>${esc(when(c.created_at))}</td><td>${esc(when(c.expires_at))}</td><td>${c.state === 'used' ? pill(true, 'connected', '') : `<span class="pill ${c.state === 'waiting' ? '' : 'bad'}">${esc(states[c.state])}</span>`}</td><td>${c.state === 'waiting' ? `<button class="btn small danger" data-revoke="${esc(c.id)}">Revoke</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
+    <h4>Server certificate</h4>${cert}
+    <details${inWizard ? '' : ''}><summary>Or connect by hand</summary>
+      <p class="muted">In GT Edge Desktop, open Observability, GT Log Server and paste the address, an API key and (for this server's own certificate) the fingerprint above.</p>
+      <code class="big">${esc(d.ingestUrl)}</code>
+      <form class="filters" data-form="key" style="margin-top:10px"><input name="name" placeholder="Who or which computer is this key for?" required><button class="btn" type="submit">Create API key</button></form><div data-key></div>
+    </details>`;
+  const cp = el.querySelector('[data-act=copyfp]'); if (cp) cp.addEventListener('click', () => navigator.clipboard.writeText(t.sha256));
+  const f = el.querySelector('[data-form=cfg]');
+  el.querySelector('[data-act=mkcfg]').addEventListener('click', (e) => busy(e.target, async () => {
+    if (!f.label.value.trim()) { say(el, 'Enter who or which computer the config is for.', true); return; }
+    try {
+      const r = await api('POST', '/api/desktop-configs', { label: f.label.value, passphrase: f.passphrase.value || undefined, days: Number(f.days.value), telemetry: { conversations: f.conversations.checked, systemEvents: f.systemEvents.checked, accessLogs: f.accessLogs.checked, modelChanges: f.modelChanges.checked } });
+      downloadText(r.fileName, r.file);
+      const box = el.querySelector('[data-cfg-shown]'); box.classList.remove('hidden');
+      box.innerHTML = `<p><b>${esc(r.fileName)}</b> was downloaded. Send it to the person, then tell them the passphrase separately (by phone or in person, not in the same email).</p>
+        ${r.passphrase ? `<p>Passphrase (shown once):</p><code class="big">${esc(r.passphrase)}</code> <button class="btn small" type="button" data-act="copypw">Copy passphrase</button>` : '<p>Passphrase: the one you typed.</p>'}
+        <p class="muted small">In Desktop: Observability, GT Log Server, Import config. It works once, until ${esc(when(r.expires))}. Signed by key ${esc(r.signerKeyId.slice(0, 16))}.</p>
+        <p><button class="btn small" type="button" data-act="again">Download again</button></p>`;
+      const pw = box.querySelector('[data-act=copypw]'); if (pw) pw.addEventListener('click', () => navigator.clipboard.writeText(r.passphrase));
+      box.querySelector('[data-act=again]').addEventListener('click', () => downloadText(r.fileName, r.file));
+      f.passphrase.value = ''; say(el, 'Config created.');
+    } catch (err) { say(el, err.message, true); }
+  }));
+  el.querySelectorAll('[data-revoke]').forEach((b) => b.addEventListener('click', async () => { if (!confirm('Revoke this config? It can no longer be used.')) return; try { await api('POST', `/api/desktop-configs/${b.dataset.revoke}/revoke`); await renderDesktopConnect(el, { inWizard }); } catch (err) { alert(err.message); } }));
+  el.querySelector('[data-form=key]').addEventListener('submit', async (e) => { e.preventDefault(); try { const k = await api('POST', '/api/keys', { name: e.target.name.value }); el.querySelector('[data-key]').innerHTML = `<p>API key (shown once):</p><code class="big">${esc(k.key)}</code>`; } catch (err) { el.querySelector('[data-key]').innerHTML = `<p class="bad">${esc(err.message)}</p>`; } });
+}
+
 // ---- first-run setup wizard ----
 const WIZ = [
-  { id: 'welcome', title: 'Welcome', render: async (el) => { const st = await api('GET', '/api/setup'); el.innerHTML = `<h3>Welcome</h3><p>This guide connects your storage, turns on streaming and encryption, schedules backups, adds the people who sign in and connects your first GT Edge Desktop app.</p>
+  { id: 'welcome', title: 'Welcome', render: async (el) => { const st = await api('GET', '/api/setup'); el.innerHTML = `<h3>Welcome${me && me.name ? ', ' + esc(me.name) : ''}</h3><p>Two steps get you going, and each takes a minute:</p>
+      <ol><li><b>People</b>: add the colleagues who will manage or review this server.</li><li><b>Connect Desktop</b>: create a config file that sets up a GT Edge Desktop app in one click.</li></ol>
+      <p class="muted">The other steps (storage, streaming, encryption, backups, Google or other single sign-on) are optional and can be done later under Settings. Press Next, or Finish setup at any time.</p>
       <div class="kv"><span class="muted">Server master key</span><span>${st.masterKey ? pill(true, 'Ready (' + st.masterKey + ')', '') : pill(false, '', 'Missing: re-run the installer')}</span><span class="muted">Version</span><span>${esc(serverVersion || '')}</span></div>`; } },
-  { id: 'account', title: 'Your account', render: async (el) => { const st = await api('GET', '/api/setup');
-      el.innerHTML = `<h3>Your admin account</h3><p class="muted">You signed in with the setup token. Create your own admin account so that sign-ins are personal and audited by name. Add more people later under Settings, Users and roles.</p>
-      ${st.steps.account ? `<p>${pill(true, 'An admin account exists', '')}</p>` : ''}<div id="wiz-users"></div>`; await renderUsers(el.querySelector('#wiz-users')); const role = el.querySelector('[name=role]'); if (role && !st.steps.account) role.value = 'admin'; } },
-  { id: 'storage', title: 'Storage', render: (el) => renderStorage(el, { inWizard: true }) },
+  { id: 'people', title: 'People', render: async (el) => { const st = await api('GET', '/api/setup'); const viaToken = me && me.method !== 'password' && me.method !== 'oidc';
+      el.innerHTML = viaToken && !st.steps.account
+        ? `<h3>Your admin account</h3><p class="muted">You signed in with the setup token. Create your own admin account first so that sign-ins are personal and audited by name (or run <code>sudo ./install.sh --reset-admin</code> on the server).</p><div id="wiz-users"></div>`
+        : `<h3>People who use this server</h3><p class="muted">You are signed in as <b>${esc((me && me.subject) || '')}</b>. Add colleagues here: <b>admin</b> manages the server and users, <b>auditor</b> searches, exports and reads conversations, <b>security</b> sees events and access logs without conversation text. Each gets a temporary password shown once, or signs in with single sign-on. You can skip this and add people later under Settings, Users.</p><div id="wiz-users"></div>`;
+      await renderUsers(el.querySelector('#wiz-users')); const role = el.querySelector('[name=role]'); if (role && viaToken && !st.steps.account) role.value = 'admin'; } },
+  { id: 'connect', title: 'Connect Desktop', render: (el) => renderDesktopConnect(el, { inWizard: true }) },
+  { id: 'storage', title: 'Storage (optional)', render: (el) => renderStorage(el, { inWizard: true }) },
   { id: 'streaming', title: 'Streaming and retention', render: async (el) => { el.innerHTML = '<div id="w-s"></div><hr><div id="w-r"></div>'; await renderStreaming(el.querySelector('#w-s'), { inWizard: true });
       const s = await api('GET', '/api/settings'); const r = el.querySelector('#w-r');
       r.innerHTML = `<h3>How long to keep records on this server</h3><form class="filters"><input name="v" type="number" min="1" max="3650" value="${esc(s.retentionValue || s.retentionDays)}" style="width:90px"><select name="u">${['days', 'weeks', 'months'].map((u) => `<option ${u === (s.retentionUnit || 'days') ? 'selected' : ''}>${u}</option>`).join('')}</select><button class="btn" type="submit">Save</button> <span class="msg muted"></span></form><p class="muted small">With streaming on, older records move to your bucket and stay searchable here.</p>`;
@@ -519,13 +574,9 @@ const WIZ = [
       const f = el.querySelector('form');
       f.addEventListener('submit', async (e) => { e.preventDefault(); try { await api('PUT', '/api/backups/settings', { enabled: f.enabled.checked, schedule: s.schedule || '15 3 * * *', retentionDays: s.retentionDays || 30, minKeep: s.minKeep || 7 }); say(el, 'Saved.'); } catch (err) { say(el, err.message, true); } });
       el.querySelector('[data-act=run]').addEventListener('click', (e) => busy(e.target, async () => { try { const r = await api('POST', '/api/backups/run'); say(el, `Backup done (${bytes(r.size)}).`); } catch (err) { say(el, err.message, true); } })); } },
-  { id: 'sso', title: 'Sign-in', render: (el) => renderSso(el) },
-  { id: 'connect', title: 'Connect Desktop', render: async (el) => { const o = await api('GET', '/api/overview');
-      el.innerHTML = `<h3>Connect GT Edge Desktop</h3><p>In GT Edge Desktop, open Settings, GT Log Server (called Observability and Audit Server in Desktop 4.3.45 and earlier), and paste this address and an API key.</p><code class="big">${esc(o.ingestUrl)}</code>
-      <form class="filters" style="margin-top:10px"><input name="name" placeholder="Who or which computer is this key for?" required><button class="btn primary" type="submit">Create API key</button></form><div data-key></div>`;
-      el.querySelector('form').addEventListener('submit', async (e) => { e.preventDefault(); try { const k = await api('POST', '/api/keys', { name: e.target.name.value }); el.querySelector('[data-key]').innerHTML = `<p>API key (shown once):</p><code class="big">${esc(k.key)}</code>`; } catch (err) { el.querySelector('[data-key]').innerHTML = `<p class="bad">${esc(err.message)}</p>`; } }); } },
+  { id: 'sso', title: 'Single sign-on (optional)', render: (el) => renderSso(el) },
   { id: 'finish', title: 'Finish', render: async (el) => { const st = await api('GET', '/api/setup'); const s = st.steps;
-      el.innerHTML = `<h3>Review</h3><div class="kv">${[['Admin account', s.account], ['Object storage', s.storage], ['Streaming', s.streaming], ['Encryption', s.encryption], ['Backups', s.backups], ['Single sign-on (optional)', s.sso], ['Desktop API key', s.apiKeys]].map(([l, ok]) => `<span class="muted">${l}</span><span>${pill(ok, 'done', 'not yet')}</span>`).join('')}</div>
+      el.innerHTML = `<h3>Review</h3><div class="kv">${[['Admin account', s.account], ['Desktop connected', s.apiKeys], ['Object storage', s.storage], ['Streaming', s.streaming], ['Encryption', s.encryption], ['Backups', s.backups], ['Single sign-on (optional)', s.sso]].map(([l, ok]) => `<span class="muted">${l}</span><span>${pill(ok, 'done', 'not yet')}</span>`).join('')}</div>
       <p class="muted">You can finish now and complete the rest later under Settings.</p>`; } },
 ];
 let wizStep = 0; let serverVersion = '';

@@ -111,12 +111,16 @@ function createAuth(db, cfg, { fetchImpl = fetch, users = null } = {}) {
   async function roleFor(email, claims) {
     const e = String(email || '').toLowerCase(); const dom = e.split('@')[1] || '';
     if (claims.email_verified === false) return null;
-    if (users) { const u = await users.get(e); if (u) return u.disabled ? null : u.role; }   // set in the web console
+    if (users) { const u = await users.get(e); if (u) return u.pending ? 'pending' : u.disabled ? null : u.role; }   // set in the web console
     const auditors = cfg.oidc.auditorEmails || [];
     if ((cfg.oidc.securityEmails || []).includes(e)) return 'security';
     if (auditors.includes(e)) return 'auditor';
     if ((cfg.oidc.allowedEmails || []).includes(e)) return 'admin';
-    if ((cfg.oidc.allowedDomains || []).includes(dom)) return cfg.oidc.domainRole || 'admin';
+    if ((cfg.oidc.allowedDomains || []).includes(dom)) {
+      // 0.6.3 "approval": the first sign-in only asks for access; an admin approves it and chooses the role
+      if (cfg.oidc.domainRole === 'approval') { if (users) await users.requestAccess(e, claims.name); return 'pending'; }
+      return cfg.oidc.domainRole || 'admin';
+    }
     return null;
   }
   async function oidcStart(req, res) {
@@ -144,6 +148,7 @@ function createAuth(db, cfg, { fetchImpl = fetch, users = null } = {}) {
     const claims = await verifyIdToken(tok.id_token, st.nonce);
     const email = claims.email || claims.preferred_username || claims.upn;
     const role = await roleFor(email, claims);
+    if (role === 'pending') throw httpErr(403, `Thank you. Your request to use this server (${String(email).toLowerCase()}) has been sent to the administrator. You can sign in as soon as they approve it.`);
     if (!role) throw httpErr(403, `${email || 'this account'} is not allowed to use this server. Ask an admin to add your email or domain.`);
     const who = { subject: String(email).toLowerCase(), name: claims.name || null, role, method: 'oidc', ip };
     addCookie(res, cookie(req, 'gtobs_oidc', '', 0));

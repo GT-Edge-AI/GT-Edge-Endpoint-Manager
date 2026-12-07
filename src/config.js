@@ -109,6 +109,7 @@ function loadConfig(rawEnv = process.env) {
       allowedDomains: (env.OBS_OIDC_ALLOWED_DOMAINS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),
       securityEmails: (env.OBS_OIDC_SECURITY_EMAILS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),   // events + access logs, no conversation text
       auditorEmails: (env.OBS_OIDC_AUDITOR_EMAILS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),   // read-only role
+      domainRole: ['approval', 'admin', 'auditor', 'security'].includes(env.OBS_OIDC_DOMAIN_ROLE) ? env.OBS_OIDC_DOMAIN_ROLE : '',   // 0.6.3: 'approval' = an admin approves each new person
       allowedEmails: (env.OBS_OIDC_ALLOWED_EMAILS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),
     },
     localAdminLogin: bool(env.OBS_LOCAL_ADMIN_LOGIN, true),    // break-glass login with OBS_ADMIN_TOKEN, even when SSO is on

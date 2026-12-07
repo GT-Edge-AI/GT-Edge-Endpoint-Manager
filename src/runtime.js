@@ -131,7 +131,7 @@ function createRuntime({ cfg, db, cipher, store, env = {}, fetchImpl = fetch }) 
   function effectiveSso(s) {
     const pick = (k) => (LOCK.sso[k] ? SSO_BASE[k] : s[k] != null && s[k] !== '' ? s[k] : SSO_BASE[k]);
     return { issuer: String(pick('issuer') || '').replace(/\/+$/, ''), clientId: pick('clientId') || '', clientSecret: LOCK.sso.clientSecret ? SSO_BASE.clientSecret : dec(s.clientSecret) || SSO_BASE.clientSecret || '',
-      providerName: pick('providerName') || 'Single sign-on', allowedDomains: LOCK.sso.allowedDomains ? SSO_BASE.allowedDomains : (s.allowedDomains || SSO_BASE.allowedDomains || []), domainRole: s.domainRole || (LOCK.sso.allowedDomains ? 'admin' : 'auditor') };
+      providerName: pick('providerName') || 'Single sign-on', allowedDomains: LOCK.sso.allowedDomains ? SSO_BASE.allowedDomains : (s.allowedDomains || SSO_BASE.allowedDomains || []), domainRole: s.domainRole || SSO_BASE.domainRole || (LOCK.sso.allowedDomains ? 'admin' : 'auditor') };
   }
   async function applySso() { const e = effectiveSso(await getKey('sso')); Object.assign(cfg.oidc, { issuer: e.issuer, clientId: e.clientId, clientSecret: e.clientSecret, providerName: e.providerName, allowedDomains: e.allowedDomains, domainRole: e.domainRole }); }
   async function ssoView() {
@@ -143,7 +143,7 @@ function createRuntime({ cfg, db, cipher, store, env = {}, fetchImpl = fetch }) 
     const s = await getKey('sso'); const next = { ...s };
     for (const k of ['issuer', 'clientId', 'providerName']) if (patch[k] !== undefined && !LOCK.sso[k]) next[k] = String(patch[k] || '').trim();
     if (patch.allowedDomains !== undefined && !LOCK.sso.allowedDomains) next.allowedDomains = (Array.isArray(patch.allowedDomains) ? patch.allowedDomains : String(patch.allowedDomains).split(',')).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
-    if (patch.domainRole !== undefined) { if (!['admin', 'auditor', 'security'].includes(patch.domainRole)) throw httpErr(400, 'role must be admin, auditor or security'); next.domainRole = patch.domainRole; }
+    if (patch.domainRole !== undefined) { if (!['approval', 'admin', 'auditor', 'security'].includes(patch.domainRole)) throw httpErr(400, 'role must be approval, admin, auditor or security'); next.domainRole = patch.domainRole; }
     if (set(patch.clientSecret) && !LOCK.sso.clientSecret) next.clientSecret = enc(String(patch.clientSecret).trim());
     if (patch.clear === true) { for (const k of ['issuer', 'clientId', 'clientSecret']) if (!LOCK.sso[k]) next[k] = ''; }
     const e = effectiveSso(next);

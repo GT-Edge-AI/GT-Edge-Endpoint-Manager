@@ -2,6 +2,26 @@
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
 
+## 0.6.3
+
+### Scope
+
+Simpler admin and Desktop workflows with the same security: encrypted, signed Desktop config files with one-time enrollment, the certificate fingerprint everywhere it is needed, a shorter first-run guide, and Google Workspace sign-in set up from the installer with admin approval of new people.
+
+### Changes
+
+1. **Certificate fingerprint.** The HTTPS certificate's SHA-256 fingerprint, subject and expiry are shown in the console (Connect Desktop), in the installer's final summary and in `--validate`, and are returned by `GET /v1/info` (`tls_sha256`, `tls_subject`, `tls_expires`). A certificate fingerprint is public information.
+2. **Create Desktop config.** New in Connect Desktop and Settings, API keys, and as `sudo ./install.sh --desktop-config` (`gt-log desktop-config` in the container). The file carries the ingest address, the host to approve for US Business, the certificate fingerprint, what to send, and a one-time enrollment code, never an API key. Encryption: scrypt (N=2^17, r=8, p=1) and AES-256-GCM with a passphrase the admin types or generates (24 characters, shown once). Signature: Ed25519 with a server signing key created on first use (private key stored encrypted with the server master key; key id at `GET /v1/info` as `config_signing_key`). Exact format: [docs/DESKTOP_CONFIG.md](docs/DESKTOP_CONFIG.md).
+3. **Enrollment.** New `POST /v1/enroll`: exchanges the code for a device API key once. Codes are stored only as SHA-256 hashes, expire, can be revoked before use, and are rate limited (10 failed attempts per minute per address). Create, enroll, failed enroll and revoke are audited, without the code, the passphrase or the key.
+4. **First run.** The setup guide now starts with two short steps, People and Connect Desktop; storage, streaming, encryption, backups and single sign-on are marked optional. The separate admin-account step is gone when you sign in as the super admin the installer created (it stays for setup-token sign-ins). The first sign-in still asks the super admin to choose a new password.
+5. **Google Workspace sign-in from the installer.** `sudo ./install.sh --configure-sso` (also in the menu) asks for the host name (Google does not accept IP addresses), the Google OAuth client ID and secret and the allowed domain, creates a self-signed certificate that covers the host name and keeps the IP (or uses yours), prints the exact redirect URI `https://<host>:8088/auth/oidc/callback`, and restarts the server. Settings go to `secrets/sso.env` and the secret to `secrets/oidc_client_secret` (root-only directory), and are kept when the installer is run again. Nothing is created at Google.
+6. **Admin approval for single sign-on.** New domain role `approval` (the default from `--configure-sso`; also `OBS_OIDC_DOMAIN_ROLE`): a person from the allowed domain who is not a user yet is added as "waiting for approval" on their first sign-in and told so; an admin chooses the role and presses Approve in Settings, Users and roles (or `gt-log enable-user`). The super admin password and the setup token stay as break-glass sign-ins.
+7. Package and installer version 0.6.3. New migration `008_desktop_config.sql`, new test `test/desktopconfig.test.js`, installer tests extended.
+
+### Security and audit impact
+
+No API key ever travels in a config file. Enrollment codes are single use, short lived, hashed at rest and audited. Config files are authenticated (AES-GCM) and signed (Ed25519), and Desktop must still compare the live certificate with the fingerprint in the file. Single sign-on admits nobody new without an admin's approval.
+
 ## 0.6.2
 
 ### Scope

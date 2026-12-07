@@ -55,7 +55,10 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    env_file: .env
+    env_file:
+      - .env
+      - path: secrets/sso.env      # 0.6.3: written by install.sh --configure-sso; kept when the installer is run again
+        required: false
     environment:
       DATABASE_URL: postgres://obs@db:5432/obs
       OBS_DB_PASSWORD_FILE: /run/secrets/pg_password
@@ -71,7 +74,7 @@ services:
     volumes:
       - ./certs/db/ca.crt:/certs/ca.crt:ro
       - ./certs/https:/https:ro
-    secrets: [pg_password, obs_encryption_keys, obs_admin_token, backup_keys, backup_s3_access_key_id, backup_s3_secret_access_key]
+    secrets: [pg_password, obs_encryption_keys, obs_admin_token, backup_keys, backup_s3_access_key_id, backup_s3_secret_access_key, oidc_client_secret]
     ports:
       # Cloudflare mode keeps this on 127.0.0.1 (only the tunnel is public).
       # IP / LAN mode sets OBS_BIND=0.0.0.0 and serves TLS 1.3 itself (OBS_TLS_CERT / OBS_TLS_KEY in .env).
@@ -114,6 +117,8 @@ secrets:
     file: ./secrets/backup_s3_access_key_id
   backup_s3_secret_access_key:
     file: ./secrets/backup_s3_secret_access_key
+  oidc_client_secret:              # 0.6.3: written by install.sh --configure-sso (empty until then)
+    file: ./secrets/oidc_client_secret
 
 volumes:
   pgdata:
