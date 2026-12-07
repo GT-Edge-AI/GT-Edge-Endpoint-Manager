@@ -28,7 +28,7 @@
 #   CPU without AVX2 (some virtual machines hide it): --allow-no-avx2 or OBS_ALLOW_NO_AVX2=yes installs anyway, with streaming off
 set -euo pipefail
 
-INSTALLER_VERSION="0.6.1"
+INSTALLER_VERSION="0.6.2"
 INSTALL_DIR=""          # default /opt/gt-log; an existing installation in /opt/gt-obs (before the rename) is kept in place
 STACK_NAME="gt-log"     # host names: compose project, /var/lib/<name>, /etc/<name>, LUKS mapper, tunnel; gt-obs on older installs
 MODE=""
@@ -424,13 +424,39 @@ start_services() {
   info "Building and starting (first run takes a few minutes)"
   docker compose "${profile[@]}" build -q
   docker compose "${profile[@]}" up -d
-  info "Waiting for the server to report healthy"
-  for _ in $(seq 1 60); do
-    if docker compose exec -T app wget -qO- http://127.0.0.1:8088/healthz 2>/dev/null | grep -q '"ok":true'; then ok "Server is healthy"; return; fi
+  wait_healthy "${profile[@]}"
+}
+
+# Waits for the app to answer /healthz. Probes from inside the container with scripts/healthcheck.js (https or http as
+# the server is configured, certificate not verified because it only talks to itself). The 0.6.0 and 0.6.1 installers
+# probed plain http with wget, which the image does not have, against a server that speaks https, so a working server was
+# reported as unhealthy. 0.6.2: right probe, a longer wait (up to 5 minutes), and the real error is shown on failure.
+wait_healthy() {
+  local profile=("$@") out="" last="" i
+  info "Waiting for the server to report healthy (up to 5 minutes)"
+  for i in $(seq 1 100); do
+    if out=$(docker compose "${profile[@]}" exec -T app node scripts/healthcheck.js 2>&1); then ok "Server is healthy"; return 0; fi
+    last="$out"
+    # a container that keeps stopping will not recover by waiting
+    if [[ $i -gt 10 && -z "$(docker compose "${profile[@]}" ps --status running -q app 2>/dev/null)" ]]; then last="${last:+$last; }the app container is not running"; break; fi
     sleep 3
   done
-  docker compose logs --tail 50 app db || true
-  die "The server did not become healthy. See the logs above."
+  # second opinion from the host side, in case the probe inside the container is what is broken
+  local port="${OBS_PUBLISHED_PORT:-$(sed -n "s/^OBS_PUBLISHED_PORT=//p" "$INSTALL_DIR/.env" 2>/dev/null | tail -1)}" host_out="" scheme=https
+  port="${port:-8088}"
+  [[ "$MODE" == "cloudflare" ]] && scheme=http
+  if command -v curl >/dev/null; then
+    if host_out=$(curl -ksS -m 8 "$scheme://127.0.0.1:$port/healthz" 2>&1) && grep -q '"ok":true' <<<"$host_out"; then
+      ok "Server is healthy (checked from this machine: $scheme://127.0.0.1:$port/healthz)"; return 0
+    fi
+  fi
+  echo ""; err "The server did not report healthy."
+  echo "  Probe inside the container: ${last:-no output}"
+  [[ -n "$host_out" ]] && echo "  Probe from this machine ($scheme://127.0.0.1:$port/healthz): $host_out"
+  echo "  Container status:"; docker compose "${profile[@]}" ps 2>&1 | sed 's/^/    /' || true
+  echo "  Last log lines:"; docker compose "${profile[@]}" logs --tail 50 app db 2>&1 | sed 's/^/    /' || true
+  echo ""
+  die "Install stopped. If the log above shows the server listening, run: curl -k $scheme://127.0.0.1:$port/healthz"
 }
 
 create_systemd_service() {

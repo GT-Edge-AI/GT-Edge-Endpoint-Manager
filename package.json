@@ -1,6 +1,6 @@
 {
   "name": "gt-log-server",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "GT Log Server (formerly GT Edge Observability and Audit Server): central, tamper-evident audit trail for GT Edge Desktop (conversations, system events, access logs, model changes, kill switch operations).",
   "main": "src/server.js",
   "bin": {

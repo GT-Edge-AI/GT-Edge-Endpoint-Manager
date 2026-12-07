@@ -2,6 +2,24 @@
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
 
+## 0.6.2
+
+### Scope
+
+Installer fix: a working server was reported as "did not become healthy".
+
+### Changes
+
+1. **Cause.** The installer's health wait ran `wget http://127.0.0.1:8088/healthz` inside the app container. The image has no `wget`, and in IP / LAN mode the server speaks HTTPS (TLS 1.3, self-signed), so plain http could not have worked either. The container's own Docker HEALTHCHECK made the same plain-http mistake, so `docker ps` showed the app as unhealthy. The probe's error was also hidden, so the installer printed no reason. The server itself was starting correctly.
+2. **New probe.** `scripts/healthcheck.js` runs inside the container, uses https when the server serves TLS directly and http behind the Cloudflare Tunnel, does not verify the certificate (it only talks to itself on 127.0.0.1) and prints what it found. The Dockerfile HEALTHCHECK and `install.sh` both use it.
+3. **Installer wait.** Up to 5 minutes (was 3), stops early if the app container is not running, and tries `curl -k` from the host as a second opinion before giving up.
+4. **Failure output.** The probe's actual error, the container status and the last log lines are printed, with the one-line check `curl -k https://127.0.0.1:8088/healthz`.
+5. Package and installer version 0.6.2. New test `test/health.test.js`.
+
+### Security and audit impact
+
+None. The probe only connects to the server on its own loopback address.
+
 ## 0.6.1
 
 ### Scope

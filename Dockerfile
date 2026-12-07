@@ -17,5 +17,5 @@ COPY public ./public
 COPY client ./client
 USER node
 EXPOSE 8088
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD node -e "fetch('http://127.0.0.1:8088/healthz').then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"
+HEALTHCHECK --interval=30s --timeout=6s --start-period=30s CMD ["node", "scripts/healthcheck.js"]
 CMD ["node", "src/server.js"]

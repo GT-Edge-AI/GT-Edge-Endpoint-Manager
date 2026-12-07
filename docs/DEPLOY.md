@@ -45,6 +45,10 @@ sudo CF_API_TOKEN=… CF_ACCOUNT_ID=… OBS_HOSTNAME=obs.example.com OBS_BACKUP_
   OBS_BACKUP_REGION=us-west-004 OBS_BACKUP_KEY_ID=… OBS_BACKUP_APP_KEY=… ./install.sh --mode cloudflare --unattended
 ```
 
+### If the installer says the server is not healthy
+
+Check the server yourself. In IP / LAN mode (HTTPS, self-signed certificate) run `curl -k https://<server IP>:8088/healthz`; behind the Cloudflare Tunnel run `curl http://127.0.0.1:8088/healthz`. A healthy server answers `{"ok":true,"db":"up",...}`. Installers before 0.6.2 probed with the wrong scheme and could report a working server as unhealthy; `git pull` and re-run `sudo ./install.sh` (it keeps your volume, secrets and certificates).
+
 ## After install
 
 Everything after installation is done in the web console. No commands, configuration files or SQL are needed.
