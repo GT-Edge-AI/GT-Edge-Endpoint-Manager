@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GT Log Server</title>
+<link rel="stylesheet" href="/styles.css">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <div class="card login-card">
+    <h1>GT Log Server</h1>
+    <p class="muted">Central, tamper-evident audit trail for GT Edge Desktop apps.</p>
+    <a id="sso-btn" class="btn primary wide hidden" href="/auth/oidc/start">Sign in</a>
+    <form id="login-password" class="hidden">
+      <div class="or" id="pw-or">or sign in with your email and password</div>
+      <input id="login-email" type="email" autocomplete="username" placeholder="Email">
+      <input id="login-pass" type="password" autocomplete="current-password" placeholder="Password">
+      <button class="btn wide primary" type="submit">Sign in</button>
+    </form>
+    <form id="local-form" class="hidden">
+      <div class="or">first sign-in: use the setup token the installer showed you</div>
+      <input id="local-token" type="password" autocomplete="off" placeholder="Setup token">
+      <button class="btn wide" type="submit">Sign in with setup token</button>
+    </form>
+    <p id="login-err" class="err"></p>
+  </div>
+</div>
+
+<div id="change-password" class="login hidden">
+  <form class="card login-card" id="change-password-form">
+    <h1>Choose your password</h1>
+    <p class="muted">You signed in with a temporary password. Choose your own password (at least 12 characters) to continue.</p>
+    <input id="cp-current" type="password" autocomplete="current-password" placeholder="Temporary password">
+    <input id="cp-new" type="password" autocomplete="new-password" placeholder="New password">
+    <input id="cp-new2" type="password" autocomplete="new-password" placeholder="New password again">
+    <button class="btn primary wide" type="submit">Save and continue</button>
+    <p id="cp-err" class="err"></p>
+  </form>
+</div>
+
+<div id="setup-wizard" class="wizard hidden">
+  <div class="wizard-box card">
+    <h2>Set up GT Log Server</h2>
+    <p class="muted">A few guided steps. Every step can be changed later under Settings. Nothing here needs code, commands or SQL.</p>
+    <ol class="steps" id="wiz-steps"></ol>
+    <div id="wiz-body"></div>
+    <div class="wiz-nav"><button class="btn" id="wiz-back" type="button">Back</button> <button class="btn" id="wiz-skip" type="button">Skip for now</button> <button class="btn primary" id="wiz-next" type="button">Next</button>
+      <button class="btn small" id="wiz-close" type="button" style="float:right">Finish later</button></div>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <div class="brand">GT <b>Log Server</b></div>
+    <nav id="tabs">
+      <button data-tab="overview" class="active">Overview</button>
+      <button data-tab="conversations">Conversations</button>
+      <button data-tab="models">Models</button>
+      <button data-tab="devices">Devices</button>
+      <button data-tab="records">Records</button>
+      <button data-tab="audit">Admin audit log</button>
+      <button data-tab="keys" class="admin-only">API keys</button>
+      <button data-tab="integrity">Integrity</button>
+      <button data-tab="backups">Backups</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+    <div class="who"><span id="who"></span> <button id="logout" class="btn small">Sign out</button></div>
+  </header>
+  <main>
+    <section id="tab-overview">
+      <div id="setup-banner" class="card notice hidden"></div>
+      <div class="card admin-only" id="status-card"><h3>System status</h3><div id="status"></div></div>
+      <div class="tiles" id="tiles"></div>
+      <div class="card">
+        <h3>Where Desktop apps send data</h3>
+        <p class="muted">Paste this address and an API key into GT Edge Desktop, under Settings, GT Log Server (Observability and Audit Server in Desktop 4.3.45 and earlier). Desktop apps push to the server; the server never connects to them.</p>
+        <code id="ingest-url" class="big"></code>
+      </div>
+      <div class="card"><h3>Protection</h3><div id="protection"></div></div>
+    </section>
+
+    <section id="tab-conversations" class="hidden">
+      <form id="conv-filters" class="card filters">
+        <input name="q" placeholder="Search prompt and response text (auditor or admin)">
+        <input name="actor" placeholder="User">
+        <input name="model" placeholder="Model id">
+        <label>From <input name="since" type="datetime-local"></label>
+        <label>To <input name="until" type="datetime-local"></label>
+        <button class="btn primary" type="submit">Search</button>
+        <button class="btn" type="button" id="conv-export">Export CSV</button>
+      </form>
+      <div class="card"><p class="muted small">Each row is one prompt and response with the model and provider that produced it. Click a row to read it. Opening content is written to the admin audit log.</p>
+        <table id="conv-table"><thead><tr><th>#</th><th>Time</th><th>User</th><th>Device</th><th>Model</th><th>Provider</th><th>Thread</th><th>Prompt</th></tr></thead><tbody></tbody></table></div>
+      <div id="conv-detail" class="card hidden"></div>
+    </section>
+
+    <section id="tab-models" class="hidden">
+      <div class="card"><h3>Models in use</h3><table id="models-table"><thead><tr><th>Model</th><th>Provider</th><th>Turns</th><th>Users</th><th>Devices</th><th>First used</th><th>Last used</th></tr></thead><tbody></tbody></table></div>
+      <div class="card"><h3>Model changes</h3><table id="model-changes-table"><thead><tr><th>#</th><th>Time</th><th>Device</th><th>Who</th><th>Change</th></tr></thead><tbody></tbody></table></div>
+      <div class="card"><h3>Kill switch operations</h3><table id="kill-table"><thead><tr><th>#</th><th>Time</th><th>Device</th><th>Who</th><th>Operation</th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <section id="tab-devices" class="hidden">
+      <div class="card"><table id="devices-table"><thead><tr><th>Device</th><th>App</th><th>OS</th><th>Engines</th><th>CPU / RAM</th><th>Errors 24h</th><th>Last seen</th><th>Key</th></tr></thead><tbody></tbody></table></div>
+      <div id="device-detail" class="card hidden"></div>
+    </section>
+
+    <section id="tab-records" class="hidden">
+      <form id="filters" class="card filters">
+        <input name="q" placeholder="Search messages">
+        <select name="type"><option value="">All types</option><option value="log">Logs</option><option value="conversation">Conversations</option><option value="event">Events</option><option value="metric">Metrics</option><option value="system">System info</option><option value="admin">Admin</option></select>
+        <select name="minLevel"><option value="">Any level</option><option value="debug">Debug+</option><option value="info">Info+</option><option value="warn">Warn+</option><option value="error">Error+</option></select>
+        <select name="device" id="device-filter"><option value="">All devices</option></select>
+        <label>From <input name="since" type="datetime-local"></label>
+        <label>To <input name="until" type="datetime-local"></label>
+        <button class="btn primary" type="submit">Search</button>
+        <button class="btn" type="button" data-export="csv">Export CSV</button>
+        <button class="btn" type="button" data-export="json">Export JSON</button>
+      </form>
+      <div class="card"><table id="records-table"><thead><tr><th>#</th><th>Time</th><th>Device</th><th>Type</th><th>Level / kind</th><th>Source / name</th><th>Message</th></tr></thead><tbody></tbody></table>
+        <button id="more" class="btn hidden">Load older</button></div>
+    </section>
+
+    <section id="tab-audit" class="hidden">
+      <div class="card"><p class="muted">Every API key issued, rotated or revoked, every sign-in, export, integrity check and retention change. These entries are part of the same tamper-evident chain.</p>
+        <table id="audit-table"><thead><tr><th>#</th><th>Time</th><th>Who</th><th>Action</th><th>Details</th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <section id="tab-keys" class="hidden">
+      <form id="new-key" class="card filters">
+        <input name="name" placeholder="Who or which computer is this key for?" required>
+        <input name="deviceId" placeholder="Device id (optional, binds on first use)">
+        <button class="btn primary" type="submit">Issue API key</button>
+      </form>
+      <div id="key-shown" class="card notice hidden"></div>
+      <div class="card"><table id="keys-table"><thead><tr><th>Name</th><th>Key</th><th>Device</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <section id="tab-integrity" class="hidden">
+      <div class="card">
+        <h3>Tamper-evident audit trail</h3>
+        <p class="muted">Each record is linked to the one before it with a SHA-256 hash. Checking the chain recomputes every hash, so any edited, inserted or deleted record shows up.</p>
+        <button id="verify" class="btn primary">Check integrity now</button>
+        <div id="verify-result"></div>
+        <p class="muted small">Tip: write down the chain head (sequence and hash) now and then, or keep the export manifests. They let an auditor confirm later that nothing was removed from the end.</p>
+      </div>
+    </section>
+
+    <section id="tab-backups" class="hidden">
+      <div class="card" id="backup-status"></div>
+      <form id="backup-form" class="card admin-only">
+        <h3>Schedule and retention</h3>
+        <label class="row"><input name="enabled" type="checkbox"> Run scheduled backups</label>
+        <label>How often <select name="schedulePreset" id="backup-preset"></select></label>
+        <label id="backup-time-l">at <select name="scheduleHour" id="backup-hour"></select> (server time, UTC)</label>
+        <label>Delete backups older than <input name="retentionDays" type="number" min="1" max="3650" style="width:80px"> days, always keeping the newest <input name="minKeep" type="number" min="1" max="1000" style="width:70px"></label>
+        <p class="muted small">Backups go to the object storage chosen under Settings, Object storage, and are encrypted by the server before upload (AES-256-GCM). Every run, success or failure, is written to the audit log.</p>
+        <button class="btn primary" type="submit">Save</button> <button class="btn" type="button" id="backup-test">Test connection</button> <button class="btn" type="button" id="backup-run">Back up now</button>
+        <span id="backup-msg" class="muted"></span>
+      </form>
+      <div class="card"><h3>Backups in object storage</h3><table id="backup-table"><thead><tr><th>Object</th><th>Size</th><th>Created</th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <section id="tab-settings" class="hidden">
+      <nav class="subnav" id="settings-nav">
+        <button data-sub="storage" class="active admin-only">Object storage</button>
+        <button data-sub="streaming" class="admin-only">Streaming</button>
+        <button data-sub="encryption" class="admin-only">Encryption</button>
+        <button data-sub="retention">Retention</button>
+        <button data-sub="users" class="admin-only">Users and roles</button>
+        <button data-sub="sso" class="admin-only">Single sign-on</button>
+        <button data-sub="forwarding">Log forwarding (SIEM)</button>
+        <button data-sub="setup" class="admin-only">Setup guide</button>
+      </nav>
+      <div class="card sub" id="settings-storage"></div>
+      <div class="card sub hidden" id="settings-streaming"></div>
+      <div class="card sub hidden" id="settings-encryption"></div>
+      <div class="sub hidden" id="settings-retention">
+      <form id="settings" class="card">
+        <h3>Local retention</h3>
+        <label>Keep records on this server for <input name="retentionValue" type="number" min="1" max="3650" style="width:90px">
+          <select name="retentionUnit"><option value="days">days</option><option value="weeks">weeks</option><option value="months">months</option></select></label>
+        <label class="row"><input name="legalHold" type="checkbox"> Legal hold (keep everything, pause retention)</label>
+        <p class="muted small">Retention removes the oldest records first and keeps an anchor hash, so what remains still verifies end to end. When streaming to object storage is on, a record is removed locally only after it is confirmed in the bucket, and it stays searchable and exportable as before. Changes are written to the admin audit log.</p>
+        <button class="btn primary admin-only" type="submit">Save</button> <button id="purge" class="btn admin-only" type="button">Run retention now</button>
+        <span id="settings-msg" class="muted"></span>
+      </form>
+      </div>
+      <div class="card sub hidden" id="settings-users"></div>
+      <div class="card sub hidden" id="settings-sso"></div>
+      <div class="card sub hidden" id="settings-forwarding"></div>
+      <div class="card sub hidden" id="settings-setup"></div>
+    </section>
+  </main>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

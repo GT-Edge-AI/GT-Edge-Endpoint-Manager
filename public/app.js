@@ -1,0 +1,554 @@
+'use strict';
+// GT Log Server web UI. Plain JS, no build step, no third-party code.
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const when = (t) => (t ? new Date(t).toLocaleString() : '');
+const ago = (t) => { if (!t) return 'never'; const s = (Date.now() - new Date(t)) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
+const bytes = (n) => { if (!n) return ''; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + ' ' + u[i]; };
+let me = null; let lastFilter = {}; let nextBefore = null;
+
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { showLogin(); throw new Error('Please sign in'); }
+  if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+  return j;
+}
+
+async function boot() {
+  const c = await (await fetch('/auth/config')).json();
+  if (!c.user) return showLogin(c);
+  me = c.user;
+  $('#login').classList.add('hidden');
+  if (me.mustChange) { $('#app').classList.add('hidden'); $('#change-password').classList.remove('hidden'); return; }
+  $('#change-password').classList.add('hidden'); $('#app').classList.remove('hidden');
+  $('#who').textContent = `${me.name || me.subject} (${me.role})`;
+  if (me.role !== 'admin') $$('.admin-only').forEach((e) => e.classList.add('hidden'));
+  show('overview');
+  if (me.role === 'admin' && c.setup && !c.setup.completed && !sessionStorage.getItem('gtobs-setup-later')) openWizard();
+}
+function showLogin(c) {
+  $('#app').classList.add('hidden'); $('#login').classList.remove('hidden');
+  if (!c) return fetch('/auth/config').then((r) => r.json()).then(showLogin);
+  if (c.sso) { $('#sso-btn').textContent = 'Sign in with ' + c.sso.name; $('#sso-btn').classList.remove('hidden'); }
+  if (c.passwordLogin) $('#login-password').classList.remove('hidden');
+  if (!c.sso) $('#pw-or').classList.add('hidden');
+  if (c.localLogin) $('#local-form').classList.remove('hidden');
+}
+$('#local-form').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('#login-err').textContent = '';
+  const r = await fetch('/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: $('#local-token').value }) });
+  if (!r.ok) { $('#login-err').textContent = (await r.json().catch(() => ({}))).error || 'Sign-in failed'; return; }
+  $('#local-token').value = ''; boot();
+});
+$('#login-password').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('#login-err').textContent = '';
+  const r = await fetch('/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: $('#login-email').value, password: $('#login-pass').value }) });
+  if (!r.ok) { $('#login-err').textContent = (await r.json().catch(() => ({}))).error || 'Sign-in failed'; return; }
+  $('#login-pass').value = ''; boot();
+});
+$('#change-password-form').addEventListener('submit', async (e) => {
+  e.preventDefault(); const err = $('#cp-err'); err.textContent = '';
+  if ($('#cp-new').value !== $('#cp-new2').value) { err.textContent = 'The two new passwords are different.'; return; }
+  const r = await fetch('/auth/password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ current: $('#cp-current').value, password: $('#cp-new').value }) });
+  if (!r.ok) { err.textContent = (await r.json().catch(() => ({}))).error || 'Could not change the password'; return; }
+  $$('#change-password input').forEach((i) => { i.value = ''; }); boot();
+});
+$('#logout').addEventListener('click', async () => { await fetch('/auth/logout', { method: 'POST' }); location.reload(); });
+
+$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) show(b.dataset.tab); });
+function show(tab) {
+  $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  $$('main > section').forEach((s) => s.classList.toggle('hidden', s.id !== 'tab-' + tab));
+  ({ overview, conversations, models, backups, devices, records: () => records(lastFilter), audit, keys, integrity: async () => {}, settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
+}
+
+async function overview() {
+  const o = await api('GET', '/api/overview');
+  const tiles = [['Conversation turns', (o.conversations || 0).toLocaleString()], ['Threads', (o.threads || 0).toLocaleString()], ['Models used', o.models || 0], ['Access events 30d', o.access30d || 0], ['Model changes 30d', o.modelChanges30d || 0], ['Kill switch ops 30d', o.killSwitch30d || 0], ['Devices', o.devices], ['Active API keys', o.activeKeys], ['Records stored', o.records.toLocaleString()], ['Last 24 hours', o.records24h.toLocaleString()], ['Errors 24h', o.errors24h], ['Keeping', o.settings.legalHold ? 'Everything (legal hold)' : o.settings.retentionDays + ' days']];
+  $('#tiles').innerHTML = tiles.map(([l, n]) => `<div class="tile"><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join('');
+  $('#ingest-url').textContent = o.ingestUrl;
+  if (me.role === 'admin') systemStatus().catch(() => {});
+  $('#protection').innerHTML = `<div class="kv">
+    <span class="muted">Records at rest</span><span>${o.encryption.atRest ? `<span class="pill ok">Encrypted (AES-256-GCM, key ${esc(o.encryption.activeKeyId)})</span>` : '<span class="pill bad">Not encrypted</span>'}</span>
+    <span class="muted">Desktop connections</span><span>HTTPS with TLS 1.3, one API key per app</span>
+    <span class="muted">Audit trail</span><span>Append-only, SHA-256 hash chain</span>
+    <span class="muted">Chain head</span><span><code>#${esc(o.chainHead.seq)} ${esc(o.chainHead.hash)}</code></span>
+    <span class="muted">Oldest record</span><span>${esc(when(o.oldest) || 'none yet')}</span></div>`;
+}
+
+
+// ---- conversations: prompt and response with the model used ----
+const firstText = (d) => { const m = (d.messages || []).filter((x) => x.role === 'user').pop() || (d.messages || [])[0]; return m ? m.content : ''; };
+let convBefore = null;
+function convFilter() { const f = Object.fromEntries(new FormData($('#conv-filters')).entries()); for (const k of ['since', 'until']) if (f[k]) f[k] = new Date(f[k]).toISOString(); return Object.fromEntries(Object.entries(f).filter(([, v]) => v)); }
+$('#conv-filters').addEventListener('submit', (e) => { e.preventDefault(); conversations().catch((err) => alert(err.message)); });
+$('#conv-export').addEventListener('click', () => { const q = new URLSearchParams({ ...convFilter(), type: 'conversation', format: 'csv' }); location.href = '/api/export?' + q; });
+async function conversations() {
+  const r = await api('GET', '/api/conversations?' + new URLSearchParams({ ...convFilter(), limit: 100 }));
+  $('#conv-table tbody').innerHTML = r.turns.map((x) => { const d = x.data || {}; return `<tr class="click" data-c="${esc(x.conversation_id)}"><td>${x.seq}</td><td>${esc(when(x.ts))}</td><td>${esc(x.actor || '')}</td><td>${esc(x.device_id)}</td><td><b>${esc(x.model || '')}</b></td><td>${esc(x.provider || '')}</td><td class="muted small">${esc(x.conversation_id || '')}</td><td class="msg">${d.contentHidden ? '<span class="muted">content hidden for your role</span>' : esc(firstText(d).slice(0, 140))}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">No conversations recorded.</td></tr>';
+  $$('#conv-table tr.click').forEach((tr) => tr.addEventListener('click', () => convDetail(tr.dataset.c)));
+}
+async function convDetail(id) {
+  const r = await api('GET', '/api/conversations/' + encodeURIComponent(id)); const el = $('#conv-detail'); el.classList.remove('hidden');
+  el.innerHTML = `<h3>Thread <code>${esc(id)}</code></h3>` + r.turns.map((t) => { const d = t.data || {}; const m = d.model || {};
+    return `<div class="turn"><div class="muted small">#${t.seq} · ${esc(when(t.ts))} · ${esc(t.actor || '')} · device ${esc(t.device_id)} · model <b>${esc(m.id || t.model)}</b> (${esc(m.provider || t.provider || '')}${m.engine ? ', ' + esc(m.engine) : ''}) · ${d.totalTokens != null ? d.totalTokens + ' tokens' : ''} ${d.ok === false ? '<span class="pill bad">failed</span>' : ''}</div>`
+      + (d.contentHidden ? '<p class="muted">Content hidden for your role.</p>' : (d.messages || []).map((x) => `<pre><b>${esc(x.role)}:</b> ${esc(x.content)}</pre>`).join('') + (d.response != null ? `<pre><b>model:</b> ${esc(d.response)}</pre>` : '<p class="muted">No response recorded.</p>'))
+      + `<div class="muted small">prompt sha256 <code>${esc(d.promptSha256 || '')}</code> · response sha256 <code>${esc(d.responseSha256 || '')}</code> · record hash <code>${esc(t.hash)}</code></div></div>`; }).join('<hr>');
+  el.scrollIntoView({ behavior: 'smooth' });
+}
+
+async function models() {
+  const r = await api('GET', '/api/models');
+  $('#models-table tbody').innerHTML = r.used.map((m) => `<tr><td><b>${esc(m.model)}</b></td><td>${esc(m.provider)}</td><td>${m.turns}</td><td>${m.users}</td><td>${m.devices}</td><td>${esc(when(m.first_used))}</td><td>${esc(when(m.last_used))}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No conversations yet.</td></tr>';
+  $('#model-changes-table tbody').innerHTML = r.changes.map((c) => `<tr><td>${c.seq}</td><td>${esc(when(c.ts))}</td><td>${esc(c.device_id)}</td><td>${esc(c.actor || '')}</td><td class="msg">${esc(c.message || c.action)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No model changes recorded.</td></tr>';
+  const k = await api('GET', '/api/records?' + new URLSearchParams({ type: 'event', kind: 'kill_switch', limit: 200 }));
+  $('#kill-table tbody').innerHTML = k.records.map((c) => `<tr><td>${c.seq}</td><td>${esc(when(c.ts))}</td><td>${esc(c.device_id)}</td><td>${esc(c.actor || '')}</td><td class="msg">${esc(c.message || c.name)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No kill switch operations recorded.</td></tr>';
+}
+
+// ---- backups to object storage ----
+async function backups() {
+  const r = await api('GET', '/api/backups'); const s = r.settings || {}; const last = r.last;
+  const dest = r.destination;
+  $('#backup-status').innerHTML = `<h3>Scheduled backups</h3><div class="kv">
+    <span class="muted">Destination</span><span>${dest ? `<b>${esc({ s3: 'AWS S3', r2: 'Cloudflare R2', b2: 'Backblaze B2', minio: 'MinIO', custom: 'S3-compatible storage' }[dest.provider] || dest.provider)}</b> · bucket <code>${esc(dest.bucket)}</code>${dest.prefix ? ' / <code>' + esc(dest.prefix) + '</code>' : ''} · ${esc(dest.endpoint)} · ${esc(dest.region)}` : '<span class="pill bad">Not configured on the server</span>'}</span>
+    <span class="muted">Encryption</span><span>${esc(r.encryption || '')}</span>
+    <span class="muted">Schedule</span><span>${s.enabled ? `<span class="pill ok">on</span> ${esc(cronText(s.schedule))}${r.nextRunAt ? ', next ' + esc(when(r.nextRunAt)) : ''}` : '<span class="pill">off</span>'}</span>
+    <span class="muted">Last run</span><span>${last ? `${last.ok ? '<span class="pill ok">ok</span>' : '<span class="pill bad">failed</span>'} ${esc(when(last.lastRunAt))} ${esc(last.object || last.error || '')}` : 'never'}</span></div>${r.listError ? `<p class="bad">${esc(r.listError)}</p>` : ''}`;
+  const f = $('#backup-form'); f.enabled.checked = !!s.enabled; scheduleToForm(s.schedule || '15 3 * * *'); f.retentionDays.value = s.retentionDays || ''; f.minKeep.value = s.minKeep || '';
+  $('#backup-table tbody').innerHTML = (r.objects || []).map((o) => `<tr><td><code>${esc(o.key)}</code></td><td>${esc(bytes(o.size))}</td><td>${esc(when(o.lastModified))}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No backups found.</td></tr>';
+}
+$('#backup-form').addEventListener('submit', async (e) => { e.preventDefault(); const f = e.target; const m = $('#backup-msg');
+  try { await api('PUT', '/api/backups/settings', { enabled: f.enabled.checked, schedule: formToSchedule(), retentionDays: Number(f.retentionDays.value), minKeep: Number(f.minKeep.value) }); m.textContent = 'Saved.'; backups(); } catch (err) { m.textContent = err.message; } });
+$('#backup-test').addEventListener('click', async () => { const m = $('#backup-msg'); m.textContent = 'Testing…'; try { await api('POST', '/api/backups/test'); m.textContent = 'Connection works: wrote, read and deleted a test object.'; } catch (err) { m.textContent = err.message; } });
+$('#backup-run').addEventListener('click', async () => { const m = $('#backup-msg'); m.textContent = 'Backing up…'; try { const r = await api('POST', '/api/backups/run'); m.textContent = `Done: ${r.object} (${bytes(r.size)}).`; backups(); } catch (err) { m.textContent = err.message; backups().catch(() => {}); } });
+
+async function devices() {
+  const { devices: ds } = await api('GET', '/api/devices');
+  $('#device-filter').innerHTML = '<option value="">All devices</option>' + ds.map((d) => `<option value="${esc(d.id)}">${esc(d.name || d.hostname || d.id)}</option>`).join('');
+  $('#devices-table tbody').innerHTML = ds.map((d) => {
+    const s = d.system || {}; const eng = s.engines ? Object.entries(s.engines).map(([k, v]) => `<span class="pill ${v && v.running ? 'ok' : ''}">${esc(k)} ${v && v.running ? 'up' : 'down'}</span>`).join(' ') : '';
+    const mem = s.memory && s.memory.total ? Math.round((s.memory.used / s.memory.total) * 100) + '%' : '';
+    return `<tr class="click" data-id="${esc(d.id)}"><td><b>${esc(d.name || d.hostname || d.id)}</b><div class="muted small">${esc(d.id)}</div></td><td>${esc(d.app_name || '')} ${esc(d.app_version || '')}</td><td>${esc(d.os || (s.os && [s.os.name, s.os.version].join(' ')) || d.platform || '')}</td><td>${eng}</td>
+      <td>${[s.cpu && s.cpu.usage != null ? Math.round(s.cpu.usage) + '%' : '', mem].filter(Boolean).join(' / ')}</td><td>${d.errors_24h ? `<span class="pill error">${d.errors_24h}</span>` : '0'}</td><td title="${esc(when(d.last_seen))}">${esc(ago(d.last_seen))}</td><td>${d.key_revoked_at ? '<span class="pill bad">revoked</span>' : esc(d.key_name || '')}</td></tr>`;
+  }).join('') || '<tr><td colspan="8" class="muted">No devices yet. Issue an API key and enter it in GT Edge Desktop.</td></tr>';
+  $$('#devices-table tr.click').forEach((tr) => tr.addEventListener('click', () => deviceDetail(tr.dataset.id)));
+}
+async function deviceDetail(id) {
+  const d = await api('GET', '/api/devices/' + encodeURIComponent(id)); const s = d.system || {};
+  const el = $('#device-detail'); el.classList.remove('hidden');
+  el.innerHTML = `<h3>${esc(d.name || d.hostname || d.id)}</h3><div class="kv">
+    <span class="muted">Device id</span><span><code>${esc(d.id)}</code></span><span class="muted">App</span><span>${esc(d.app_name || '')} ${esc(d.app_version || '')} ${esc(d.edition || '')}</span>
+    <span class="muted">CPU</span><span>${esc(s.cpu ? `${s.cpu.model || ''} · ${s.cpu.cores || '?'} cores · ${s.cpu.usage != null ? Math.round(s.cpu.usage) + '%' : ''}` : '')}</span>
+    <span class="muted">Memory</span><span>${s.memory ? esc(bytes(s.memory.used) + ' of ' + bytes(s.memory.total)) : ''}</span>
+    <span class="muted">GPUs</span><span>${esc((s.gpus || []).map((g) => `${g.name}${g.util != null ? ' ' + g.util + '%' : ''}`).join(', '))}</span>
+    <span class="muted">Disks</span><span>${esc((s.disks || []).map((x) => `${x.path} ${bytes(x.free)} free of ${bytes(x.total)}`).join(', '))}</span>
+    <span class="muted">First / last seen</span><span>${esc(when(d.first_seen))} / ${esc(when(d.last_seen))} from ${esc(d.last_ip || '')}</span>
+    <span class="muted">Metrics</span><span>${esc(d.metrics.map((m) => `${m.name} (${m.n})`).join(', ') || 'none')}</span></div>
+    <p><button class="btn small" id="dev-logs">Show this device's records</button></p><pre>${esc(JSON.stringify(s, null, 2))}</pre>`;
+  $('#dev-logs').addEventListener('click', () => { $('#filters [name=device]').value = id; lastFilter = { device: id }; show('records'); });
+}
+
+function filterFromForm() {
+  const f = Object.fromEntries(new FormData($('#filters')).entries());
+  for (const k of ['since', 'until']) if (f[k]) f[k] = new Date(f[k]).toISOString();
+  return Object.fromEntries(Object.entries(f).filter(([, v]) => v));
+}
+$('#filters').addEventListener('submit', (e) => { e.preventDefault(); lastFilter = filterFromForm(); records(lastFilter).catch((err) => alert(err.message)); });
+$$('[data-export]').forEach((b) => b.addEventListener('click', () => { const q = new URLSearchParams({ ...filterFromForm(), format: b.dataset.export }); location.href = '/api/export?' + q; }));
+$('#more').addEventListener('click', () => records(lastFilter, true));
+const levelCell = (r) => (r.level ? `<span class="pill ${esc(r.level)}">${esc(r.level)}</span>` : esc(r.kind || ''));
+async function records(f, more) {
+  if (!$('#device-filter').options.length || $('#device-filter').options.length < 2) devices().catch(() => {});
+  const q = new URLSearchParams({ ...f, limit: 200, ...(more && nextBefore ? { beforeSeq: nextBefore } : {}) });
+  const r = await api('GET', '/api/records?' + q);
+  nextBefore = r.nextBeforeSeq; $('#more').classList.toggle('hidden', !nextBefore);
+  const rows = r.records.map((x) => `<tr class="click" title="Click for details"><td>${x.seq}</td><td>${esc(when(x.ts))}</td><td>${esc(x.device_id)}</td><td>${esc(x.type)}</td><td>${levelCell(x)}</td><td>${esc(x.name || '')}</td><td class="msg">${esc(x.message || (x.value != null ? x.value + (x.data && x.data.unit ? ' ' + x.data.unit : '') : ''))}</td></tr>
+    <tr class="hidden"><td></td><td colspan="6"><pre>${esc(JSON.stringify({ ...x.data, _hash: x.hash, _prev_hash: x.prev_hash, _received_at: x.received_at }, null, 2))}</pre></td></tr>`).join('');
+  const tb = $('#records-table tbody'); if (more) tb.insertAdjacentHTML('beforeend', rows); else tb.innerHTML = rows || '<tr><td colspan="7" class="muted">Nothing matches.</td></tr>';
+  $$('#records-table tr.click').forEach((tr) => { tr.onclick = () => tr.nextElementSibling.classList.toggle('hidden'); });
+}
+
+async function audit() {
+  const r = await api('GET', '/api/audit?limit=500');
+  $('#audit-table tbody').innerHTML = r.records.map((x) => `<tr><td>${x.seq}</td><td>${esc(when(x.ts))}</td><td>${esc(x.name)}<div class="muted small">${esc(x.data && x.data.actor ? [x.data.actor.method, x.data.actor.ip].filter(Boolean).join(' · ') : '')}</div></td><td><span class="pill ${/failed|revoke/.test(x.kind) ? 'bad' : ''}">${esc(x.kind)}</span></td><td class="msg">${esc(x.message)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No admin actions yet.</td></tr>';
+}
+
+async function keys() {
+  const r = await api('GET', '/api/keys');
+  $('#keys-table tbody').innerHTML = r.keys.map((k) => `<tr><td><b>${esc(k.name)}</b>${k.note ? `<div class="muted small">${esc(k.note)}</div>` : ''}</td><td><code>${esc(k.prefix)}…</code></td><td>${esc(k.device_name || k.hostname || k.device_id || 'not used yet')}</td><td>${esc(when(k.created_at))}</td><td>${esc(ago(k.last_used_at))}${k.last_ip ? `<div class="muted small">${esc(k.last_ip)}</div>` : ''}</td>
+    <td>${k.revoked_at ? `<span class="pill bad">revoked</span><div class="muted small">${esc(when(k.revoked_at))}</div>` : '<span class="pill ok">active</span>'}</td>
+    <td>${k.revoked_at ? '' : `<button class="btn small" data-act="rename" data-id="${k.id}" data-name="${esc(k.name)}">Rename</button> <button class="btn small" data-act="rotate" data-id="${k.id}">Rotate</button> <button class="btn small danger" data-act="revoke" data-id="${k.id}">Revoke</button>`}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No keys yet.</td></tr>';
+  $$('#keys-table [data-act]').forEach((b) => b.addEventListener('click', () => keyAction(b.dataset.act, b.dataset.id, b.dataset.name)));
+}
+function showKey(k, verb) {
+  const el = $('#key-shown'); el.classList.remove('hidden');
+  el.innerHTML = `<h3>${esc(verb)} "${esc(k.name)}"</h3><p>Copy this key now. It is shown only once; the server keeps just a fingerprint of it.</p>
+    <div class="kv"><span class="muted">Server address</span><code>${esc(k.publicUrl)}</code><span class="muted">API key</span><code id="the-key">${esc(k.key)}</code></div>
+    <p><button class="btn small" id="copy-key">Copy key</button> <button class="btn small" id="hide-key">I've saved it</button></p>`;
+  $('#copy-key').onclick = () => navigator.clipboard.writeText(k.key);
+  $('#hide-key').onclick = () => { el.classList.add('hidden'); el.innerHTML = ''; };
+}
+$('#new-key').addEventListener('submit', async (e) => {
+  e.preventDefault(); const f = Object.fromEntries(new FormData(e.target).entries());
+  try { const k = await api('POST', '/api/keys', { name: f.name, deviceId: f.deviceId || undefined }); e.target.reset(); showKey(k, 'New API key for'); keys(); } catch (err) { alert(err.message); }
+});
+async function keyAction(act, id, name) {
+  try {
+    if (act === 'rename') { const n = prompt('New name', name); if (n) await api('PATCH', '/api/keys/' + id, { name: n }); }
+    if (act === 'rotate' && confirm('Issue a replacement key and turn this one off right away? The Desktop app will need the new key.')) showKey(await api('POST', `/api/keys/${id}/rotate`), 'Replacement key for');
+    if (act === 'revoke') { const why = prompt('Revoke this key? The Desktop app using it will stop sending. Reason (optional):'); if (why !== null) await api('POST', `/api/keys/${id}/revoke`, { reason: why }); }
+    keys();
+  } catch (err) { alert(err.message); }
+}
+
+$('#verify').addEventListener('click', async () => {
+  $('#verify-result').innerHTML = '<p class="muted">Checking…</p>';
+  try {
+    const r = await api('GET', '/api/verify');
+    $('#verify-result').innerHTML = r.ok
+      ? `<p class="ok"><b>Intact.</b> ${r.checked.toLocaleString()} records checked (#${r.fromSeq} to #${r.toSeq}) in ${r.ms} ms.</p><p class="muted small">Chain head <code>#${r.head.seq} ${esc(r.head.hash)}</code>${r.anchor ? `<br>Starts after retention anchor #${r.anchor.seq}` : ''}${r.archive && r.archive.checked ? `<br>Older records in object storage also verified: ${r.archive.checked.toLocaleString()} records (#${r.archive.firstSeq} to #${r.archive.lastSeq}), linked to the records on this server.` : ''}</p>`
+      : `<p class="bad"><b>Problem found${r.seq ? ' at record #' + r.seq : ''}.</b> ${esc(r.error)}</p><p class="muted small">Export the records around it and contact your administrator. This check was itself written to the admin audit log.</p>`;
+  } catch (err) { $('#verify-result').innerHTML = `<p class="bad">${esc(err.message)}</p>`; }
+});
+
+$('#settings').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try { await api('PUT', '/api/settings', { retentionValue: Number($('#settings [name=retentionValue]').value), retentionUnit: $('#settings [name=retentionUnit]').value, legalHold: $('#settings [name=legalHold]').checked }); $('#settings-msg').textContent = 'Saved.'; } catch (err) { $('#settings-msg').textContent = err.message; }
+});
+$('#purge').addEventListener('click', async () => {
+  if (!confirm('Remove records older than the retention period now?')) return;
+  try { const r = await api('POST', '/api/purge'); $('#settings-msg').textContent = r.skipped ? r.skipped : `Removed ${r.removed || 0} records.`; } catch (err) { $('#settings-msg').textContent = err.message; }
+});
+
+// ---------- console settings: everything after deployment is a form or a button ----------
+const pill = (ok, yes, no) => `<span class="pill ${ok ? 'ok' : 'bad'}">${esc(ok ? yes : no)}</span>`;
+const msgEl = (el) => el.querySelector('.msg');
+const say = (el, text, bad) => { const m = msgEl(el); if (m) { m.textContent = text; m.className = 'msg ' + (bad ? 'bad' : 'muted'); } };
+const lockNote = (locked) => (locked ? ' <span class="pill" title="Set by the server administrator in the server configuration; it overrides this field.">set by server</span>' : '');
+async function busy(btn, fn) { const t = btn.textContent; btn.disabled = true; btn.textContent = 'Working…'; try { return await fn(); } finally { btn.disabled = false; btn.textContent = t; } }
+
+let currentSub = 'storage';
+$('#settings-nav').addEventListener('click', (e) => { const b = e.target.closest('button[data-sub]'); if (b) settingsTab(b.dataset.sub); });
+async function settingsTab(sub) {
+  if (!sub) sub = me.role === 'admin' ? currentSub : 'retention';
+  currentSub = sub;
+  $$('#settings-nav button').forEach((b) => b.classList.toggle('active', b.dataset.sub === sub));
+  $$('#tab-settings .sub').forEach((el) => el.classList.toggle('hidden', el.id !== 'settings-' + sub));
+  const el = $('#settings-' + sub);
+  const fn = { storage: renderStorage, streaming: renderStreaming, encryption: renderEncryption, retention: renderRetention, users: renderUsers, sso: renderSso, forwarding: renderForwarding, setup: renderSetupGuide }[sub];
+  try { await fn(el); } catch (err) { el.innerHTML = `<p class="bad">${esc(err.message)}</p>`; }
+}
+
+// ---- object storage ----
+const PROVIDER_HELP = { s3: 'Amazon S3: region and bucket, plus an access key with read and write rights on the bucket.', r2: 'Cloudflare R2: your account ID, bucket and an R2 API token (access key ID and secret).',
+  b2: 'Backblaze B2: the region from your bucket endpoint (for example us-west-004), bucket and an application key (keyID and applicationKey).', minio: 'MinIO: the address of your MinIO server, bucket and an access key.', custom: 'Any S3-compatible storage: its address, bucket and an access key.' };
+async function renderStorage(el, { inWizard } = {}) {
+  const v = await api('GET', '/api/storage'); const L = v.lockedByServer || {};
+  const field = (name, label, value, type = 'text', ph = '') => `<label class="field">${esc(label)}${lockNote(L[name])}<input name="${name}" type="${type}" value="${esc(value || '')}" placeholder="${esc(ph)}" ${L[name] ? 'disabled' : ''} autocomplete="off"></label>`;
+  el.innerHTML = `<h3>Object storage</h3>
+    <p class="muted">Where the server keeps its long-term archive and its backups. Everything is encrypted by the server before it is uploaded.</p>
+    <p>${v.configured ? pill(true, 'Connected', '') + (v.lastTest ? ` <span class="muted small">last tested ${esc(when(v.lastTest.at))}</span>` : '') : pill(false, '', 'Not set up yet')}</p>
+    <form class="form-grid">
+      <label class="field">Provider${lockNote(L.provider)}<select name="provider" ${L.provider ? 'disabled' : ''}>${v.providers.map((p) => `<option value="${p.id}" ${p.id === v.provider ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+      <p class="muted small help" style="grid-column:1/-1"></p>
+      ${field('endpoint', 'Server address (endpoint)', v.endpoint, 'text', 'https://storage.example.com')}
+      ${field('region', 'Region', v.region, 'text', 'us-east-1')}
+      ${field('r2AccountId', 'Cloudflare account ID', v.r2AccountId)}
+      ${field('bucket', 'Bucket', v.bucket, 'text', 'my-audit-bucket')}
+      ${field('prefix', 'Folder in the bucket', v.prefix, 'text', 'gt-edge-audit')}
+      ${field('accessKeyId', 'Access key ID', v.accessKeyId)}
+      <label class="field">Secret key${lockNote(L.secretAccessKey)}<input name="secretAccessKey" type="password" placeholder="${v.secretSet ? 'saved (leave empty to keep it)' : 'secret key'}" ${L.secretAccessKey ? 'disabled' : ''} autocomplete="new-password"></label>
+    </form>
+    <p><button class="btn" type="button" data-act="test">Test connection</button> <button class="btn primary" type="button" data-act="save">${inWizard ? 'Test and save' : 'Save'}</button> <span class="msg muted"></span></p>
+    <p class="muted small">Save always runs the connection test first: the server writes, reads back and deletes a small test file. Secrets are stored encrypted and are never shown again. Once records are archived, the bucket and folder stay fixed so the archive is never lost; the keys can still be changed.</p>`;
+  const f = el.querySelector('form');
+  const sync = () => { const p = f.provider.value; el.querySelector('.help').textContent = PROVIDER_HELP[p] || '';
+    const show = { endpoint: ['minio', 'custom', 'b2'].includes(p), region: ['s3', 'b2'].includes(p), r2AccountId: p === 'r2' };
+    for (const [k, on] of Object.entries(show)) f[k].closest('label').classList.toggle('hidden', !on && !f[k].value); };
+  f.provider.addEventListener('change', sync); sync();
+  const body = () => { const b = {}; for (const i of f.querySelectorAll('input,select')) if (!i.disabled && (i.value || i.name !== 'secretAccessKey')) b[i.name] = i.value; return b; };
+  el.querySelector('[data-act=test]').addEventListener('click', (e) => busy(e.target, async () => { try { const r = await api('POST', '/api/storage/test', body()); say(el, r.message); } catch (err) { say(el, err.message, true); } }));
+  el.querySelector('[data-act=save]').addEventListener('click', (e) => busy(e.target, async () => { try { await api('PUT', '/api/storage', body()); await renderStorage(el, { inWizard }); say(el, 'Saved. The connection test passed.'); } catch (err) { say(el, err.message, true); } }));
+}
+
+// ---- streaming ----
+async function renderStreaming(el, { inWizard } = {}) {
+  const l = await api('GET', '/api/lake');
+  const state = !l.enabled ? pill(false, '', 'Off') : l.lastError ? '<span class="pill bad">Failing</span>' : pill(true, 'Streaming', '');
+  el.innerHTML = `<h3>Streaming to object storage</h3>
+    <p class="muted">Every record is copied to your bucket within seconds, encrypted by the server. Records stay searchable and exportable here after local retention removes them.</p>
+    <p>${state} ${l.enabled ? `<span class="muted">encryption ${esc(l.encryption)}</span>` : ''}</p>
+    <form class="form-grid"><label class="row"><input type="checkbox" name="enabled" ${l.enabled ? 'checked' : ''}> Stream records to object storage</label>
+      <label class="field">Upload every <select name="flushSeconds">${[5, 15, 30, 60, 300, 900].map((n) => `<option value="${n}" ${n === Number(l.flushSeconds) ? 'selected' : ''}>${n < 60 ? n + ' seconds' : n / 60 + ' minute' + (n > 60 ? 's' : '')}</option>`).join('')}</select></label></form>
+    <p><button class="btn primary" data-act="save" type="button">Save</button> <button class="btn" data-act="flush" type="button" ${l.enabled ? '' : 'disabled'}>Upload now</button> <span class="msg muted"></span></p>
+    ${l.enabled ? `<div class="kv">
+      <span class="muted">Uploaded through</span><span>record #${esc(l.watermark)} of #${esc(l.chainHead)} (${esc(l.backlog)} waiting)</span>
+      <span class="muted">Last upload</span><span>${esc(l.lastCommitAt ? when(l.lastCommitAt) : 'not yet')}</span>
+      <span class="muted">In object storage</span><span>${esc((l.archivedRecords || 0).toLocaleString())} records in ${esc(l.files || 0)} files (${esc(bytes(l.bytes) || '0 B')})</span>
+      <span class="muted">On this server</span><span>${esc((l.localRecords || 0).toLocaleString())} records</span>
+      <span class="muted">Not encrypted (from 0.3.0)</span><span>${esc(l.unencryptedFiles || 0)} files</span></div>
+      ${l.lastError ? `<p class="bad">${esc(l.lastError)} (since ${esc(when(l.failingSince))})</p>` : ''}` : ''}`;
+  const f = el.querySelector('form');
+  el.querySelector('[data-act=save]').addEventListener('click', (e) => busy(e.target, async () => { try { await api('PUT', '/api/lake/settings', { enabled: f.enabled.checked, flushSeconds: Number(f.flushSeconds.value) }); await renderStreaming(el, { inWizard }); say(el, 'Saved.'); } catch (err) { say(el, err.message, true); } }));
+  el.querySelector('[data-act=flush]').addEventListener('click', (e) => busy(e.target, async () => { try { const r = await api('POST', '/api/lake/flush'); await renderStreaming(el, { inWizard }); say(el, r.records ? `Uploaded ${r.records} records.` : 'Everything is already uploaded.'); } catch (err) { say(el, err.message, true); } }));
+}
+
+// ---- encryption ----
+async function renderEncryption(el) {
+  const e = await api('GET', '/api/encryption');
+  el.innerHTML = `<h3>Encryption</h3>
+    <div class="kv">
+      <span class="muted">Records on this server</span><span>${e.masterKey ? pill(true, 'Encrypted (AES-256-GCM)', '') : pill(false, '', 'Not encrypted')}</span>
+      <span class="muted">Archive in object storage</span><span>${pill(String(e.archiveEncryption).startsWith('on'), 'Encrypted by the server before upload', e.archiveEncryption)}</span>
+      <span class="muted">Backups</span><span>${pill(true, 'Encrypted by the server before upload', '')}</span>
+      <span class="muted">Master key</span><span>${e.masterKey ? `<code>${esc(e.masterKey.kid)}</code> <span class="muted small">${esc(e.masterKey.source)}</span>` : '<span class="bad">missing</span>'}</span>
+      ${e.unencryptedArchiveFiles ? `<span class="muted">Older plain files</span><span>${esc(e.unencryptedArchiveFiles)} archive files from version 0.3.0 are not encrypted</span>` : ''}</div>
+    <p class="muted small">The master key protects the storage keys; the storage keys encrypt the archive files. Keys never leave the server and are never shown. Rotating creates a new storage key for new files; older files keep their key so they stay readable.</p>
+    <h3>Storage keys</h3>
+    <table><thead><tr><th>Key</th><th>Status</th><th>Created</th><th>Files</th><th>Records</th><th>Protected by</th></tr></thead><tbody>${(e.keys || []).map((k) => `<tr><td><code>${esc(k.kid)}</code></td><td>${k.active ? pill(true, 'in use', '') : '<span class="pill">retired ' + esc(when(k.retiredAt)) + '</span>'}</td><td>${esc(when(k.createdAt))}</td><td>${esc(k.files)}</td><td>${esc(k.records.toLocaleString())}</td><td><code>${esc(k.masterKeyId)}</code>${k.needsRewrap ? ' <span class="pill warn">old master key</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Created automatically with the first upload.</td></tr>'}</tbody></table>
+    <form class="form-grid" style="margin-top:12px"><label class="field">Rotate the storage key automatically every <select name="autoRotateDays">${[0, 30, 90, 180, 365].map((n) => `<option value="${n}" ${n === Number(e.settings.autoRotateDays) ? 'selected' : ''}>${n ? n + ' days' : 'never (manual only)'}</option>`).join('')}</select></label></form>
+    <p><button class="btn primary" data-act="save" type="button">Save</button> <button class="btn" data-act="rotate" type="button">Rotate storage key now</button> <button class="btn" data-act="rewrap" type="button" ${(e.keys || []).some((k) => k.needsRewrap) ? '' : 'disabled'}>Re-protect keys with the current master key</button> <span class="msg muted"></span></p>`;
+  el.querySelector('[data-act=save]').addEventListener('click', (ev) => busy(ev.target, async () => { try { await api('PUT', '/api/encryption/settings', { autoRotateDays: Number(el.querySelector('[name=autoRotateDays]').value) }); await renderEncryption(el); say(el, 'Saved.'); } catch (err) { say(el, err.message, true); } }));
+  el.querySelector('[data-act=rotate]').addEventListener('click', (ev) => { if (!confirm('Create a new storage key for new archive files? Existing files keep their key.')) return; busy(ev.target, async () => { try { const r = await api('POST', '/api/encryption/rotate'); await renderEncryption(el); say(el, `New storage key ${r.to} is in use.`); } catch (err) { say(el, err.message, true); } }); });
+  el.querySelector('[data-act=rewrap]').addEventListener('click', (ev) => busy(ev.target, async () => { try { const r = await api('POST', '/api/encryption/rewrap'); await renderEncryption(el); say(el, `${r.rewrapped} storage keys are now protected by master key ${r.masterKeyId}.`); } catch (err) { say(el, err.message, true); } }));
+}
+
+// ---- log forwarding to SIEM / log-collection tools ----
+const FWD_HELP = {
+  splunk: 'Splunk HTTP Event Collector. Address of the collector (for example https://splunk.example.com:8088 or https://http-inputs-yourstack.splunkcloud.com) and a HEC token. Events arrive with sourcetype gtlog:<record type>.',
+  datadog: 'Datadog Logs. Pick your Datadog site and paste an API key (Organization settings, API keys). Logs arrive with source gt-log-server.',
+  sumo: 'Sumo Logic hosted collector, HTTP Logs and Metrics source. Paste the source address; it contains its own token, so it is stored like a password.',
+  qradar: 'IBM QRadar: syslog over TLS with LEEF 2.0. Add a log source with the TLS Syslog protocol on QRadar (port 6514 by default) and enter its host and port here.',
+  elastic: 'Elasticsearch or Elastic Cloud: the Elasticsearch address and an API key with permission to write to the index or data stream. Documents are ECS-shaped; the record id is the document id, so repeats are not duplicated.',
+  syslog: 'Any syslog receiver that accepts RFC 5424 over TLS (RFC 5425), such as rsyslog, syslog-ng, Graylog or a SIEM collector. The message is the record as JSON.',
+  webhook: 'Any HTTPS endpoint. Each request is a JSON batch with an Idempotency-Key header; with a signing secret the request carries X-GTLog-Signature: sha256=HMAC(secret, timestamp + "." + body).',
+};
+const FWD_FIELDS = {
+  splunk: [['url', 'HEC address', 'https://splunk.example.com:8088'], ['token', 'HEC token', '', 'secret'], ['index', 'Index (optional)', 'main'], ['sourcetypePrefix', 'Sourcetype prefix', 'gtlog']],
+  datadog: [['site', 'Datadog site', '', 'site'], ['url', 'Intake address (custom site only)', 'https://http-intake.logs.example.com/api/v2/logs'], ['apiKey', 'API key', '', 'secret'], ['service', 'Service name', 'gt-log-server'], ['tags', 'Extra tags (optional)', 'env:prod,team:security']],
+  sumo: [['url', 'HTTP source address', 'https://endpoint1.collection.sumologic.com/receiver/v1/http/...', 'secret'], ['sourceCategory', 'Source category', 'gtlog/server']],
+  qradar: [['host', 'QRadar host', 'qradar.example.com'], ['port', 'TLS port', '6514', 'number'], ['framing', 'Framing', '', 'framing']],
+  elastic: [['url', 'Elasticsearch address', 'https://my-deployment.es.us-east-1.aws.elastic.cloud'], ['apiKey', 'API key (encoded)', '', 'secret'], ['index', 'Index or data stream', 'logs-gtlog-default']],
+  syslog: [['host', 'Syslog host', 'syslog.example.com'], ['port', 'TLS port', '6514', 'number'], ['framing', 'Framing', '', 'framing'], ['facility', 'Facility', '', 'facility']],
+  webhook: [['url', 'Webhook address', 'https://hooks.example.com/gt-log'], ['authorization', 'Authorization header (optional)', 'Bearer ...', 'secret'], ['signingSecret', 'Signing secret (optional)', '', 'secret']],
+};
+let fwdSelected = null;
+function fwdState(d) {
+  if (!d.enabled) return '<span class="pill">Off</span>';
+  if (d.status.failingSince) return '<span class="pill bad">Failing</span>';
+  return '<span class="pill ok">On</span>';
+}
+async function renderForwarding(el) {
+  const v = await api('GET', '/api/forwarding'); const admin = me.role === 'admin';
+  el.innerHTML = `<h3>Log forwarding to SIEM and log tools</h3>
+    <p class="muted">Pass the audit trail, events, API calls, logs and metrics on to the tools your security team already uses. Every destination is off until you turn it on. Conversation text is never sent unless you opt in for a destination, and redaction is applied first. Delivery is retried until the destination accepts it; each event carries its record id and sequence number so repeats can be recognised.</p>
+    ${v.lockedOff ? '<p class="bad">Log forwarding is switched off for this server in the server configuration (OBS_FORWARDING=false).</p>' : ''}
+    ${admin ? '' : '<p class="muted small">You can see the status. Only admins can change destinations.</p>'}
+    <div class="dest-grid">${v.destinations.map((d) => `<button type="button" class="dest-tile ${d.id === fwdSelected ? 'active' : ''}" data-id="${d.id}">
+      <span class="dest-logo"><img src="${esc(d.logo)}" alt="${esc(d.title)} logo"></span>
+      <span class="name">${esc(d.title)}</span><span>${fwdState(d)}</span>
+      <span class="meta">${d.enabled ? `${esc(Number(d.status.backlog || 0).toLocaleString())} waiting · last sent ${esc(ago(d.status.lastSuccessAt))}` : d.status.sentTotal ? `${esc(Number(d.status.sentTotal).toLocaleString())} sent before` : 'Not set up'}</span></button>`).join('')}</div>
+    <div id="fwd-detail"></div>
+    <p class="muted small">Logos are the trademarks of their owners and identify each product as a destination. This product is not affiliated with or endorsed by them.</p>`;
+  el.querySelectorAll('.dest-tile').forEach((b) => b.addEventListener('click', () => { fwdSelected = b.dataset.id; el.querySelectorAll('.dest-tile').forEach((x) => x.classList.toggle('active', x === b)); renderFwdDetail(el, v, v.destinations.find((d) => d.id === fwdSelected)); }));
+  if (fwdSelected) renderFwdDetail(el, v, v.destinations.find((d) => d.id === fwdSelected));
+}
+function renderFwdDetail(root, v, d) {
+  const el = root.querySelector('#fwd-detail'); const admin = me.role === 'admin'; const c = d.config; const st = d.status; const dis = admin ? '' : 'disabled';
+  const input = ([k, label, ph, kind]) => {
+    if (kind === 'secret') return `<label class="field">${esc(label)}<input name="${k}" type="password" autocomplete="new-password" placeholder="${d.secretsSet[k] ? 'saved (leave empty to keep it)' : esc(ph || '')}" ${dis}></label>`;
+    if (kind === 'site') return `<label class="field">${esc(label)}<select name="site" ${dis}>${[...v.datadogSites, 'custom'].map((x) => `<option ${x === c.site ? 'selected' : ''}>${x}</option>`).join('')}</select></label>`;
+    if (kind === 'framing') return `<label class="field">${esc(label)}<select name="framing" ${dis}><option value="octet" ${c.framing === 'octet' ? 'selected' : ''}>Octet counting (RFC 5425)</option><option value="newline" ${c.framing === 'newline' ? 'selected' : ''}>One message per line</option></select></label>`;
+    if (kind === 'facility') return `<label class="field">${esc(label)}<select name="facility" ${dis}>${v.facilities.map((x) => `<option ${x === c.facility ? 'selected' : ''}>${x}</option>`).join('')}</select></label>`;
+    return `<label class="field">${esc(label)}<input name="${k}" type="${kind === 'number' ? 'number' : 'text'}" value="${esc(c[k] ?? '')}" placeholder="${esc(ph || '')}" autocomplete="off" ${dis}></label>`;
+  };
+  el.innerHTML = `<div class="card"><h3><img src="${esc(d.logo)}" alt="" style="height:20px;vertical-align:middle;background:#fff;border-radius:4px;padding:2px 4px"> ${esc(d.title)} ${fwdState(d)}</h3>
+    <p class="muted small">${esc(FWD_HELP[d.id])}</p>
+    <form class="form-grid">
+      <label class="row" style="grid-column:1/-1"><input type="checkbox" name="enabled" ${d.enabled ? 'checked' : ''} ${dis || (v.lockedOff ? 'disabled' : '')}> <b>Send to ${esc(d.title)}</b></label>
+      ${FWD_FIELDS[d.id].map(input).join('')}
+      <div class="checks"><span class="muted">What to send</span>${v.categories.map((k) => `<label class="row"><input type="checkbox" name="cat" value="${k.id}" ${c.categories.includes(k.id) ? 'checked' : ''} ${dis}> ${esc(k.title)}</label>`).join('')}</div>
+      <label class="field">Minimum log level<select name="minLevel" ${dis}>${v.levels.map((x) => `<option ${x === c.minLevel ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      ${d.enabled ? '' : `<label class="field">When turned on, start with<select name="startFrom" ${dis}><option value="now">new records only</option><option value="stored">all records stored on this server</option></select></label>`}
+      <label class="row" style="grid-column:1/-1"><input type="checkbox" name="includeContent" ${c.includeContent ? 'checked' : ''} ${dis}> Also send conversation text (prompts and responses). Off by default; redaction is applied; recorded in the audit log.</label>
+      <details style="grid-column:1/-1"><summary class="muted">Advanced: TLS</summary>
+        <label class="row"><input type="checkbox" name="tls13" ${c.tls13 ? 'checked' : ''} ${dis}> Require TLS 1.3 (otherwise TLS 1.2 or later)</label>
+        <label class="field">Extra CA certificate (PEM) for a destination with a private certificate authority ${c.caCertSet ? '<span class="pill ok">saved</span>' : ''}<textarea name="caCert" placeholder="-----BEGIN CERTIFICATE-----" ${dis}></textarea></label>
+        <p class="muted small">Certificates are always verified; there is no option to skip verification.</p></details>
+    </form>
+    ${admin ? `<p><button class="btn" type="button" data-act="test">Test</button> <button class="btn primary" type="button" data-act="save">Save</button>
+      ${d.enabled && st.backlog ? '<button class="btn" type="button" data-act="retry">Send now</button> <button class="btn danger" type="button" data-act="skip">Skip waiting records</button>' : ''} <span class="msg muted"></span></p>` : ''}
+    <div class="kv">
+      <span class="muted">Waiting to be sent</span><span>${esc(Number(st.backlog || 0).toLocaleString())}</span>
+      <span class="muted">Sent so far</span><span>${esc(Number(st.sentTotal || 0).toLocaleString())}</span>
+      <span class="muted">Last delivery</span><span>${st.lastSuccessAt ? esc(when(st.lastSuccessAt)) : 'never'}</span>
+      ${st.failingSince ? `<span class="muted">Failing since</span><span class="bad">${esc(when(st.failingSince))} (${esc(st.failures)} attempts; next try ${esc(when(st.nextAttemptAt))})</span>` : ''}
+      ${st.lastError ? `<span class="muted">Last error</span><span class="${st.failingSince ? 'bad' : 'muted'}">${esc(when(st.lastErrorAt))}: ${esc(st.lastError)}</span>` : ''}
+      ${st.lastTest ? `<span class="muted">Last test</span><span>${st.lastTest.ok ? pill(true, 'passed', '') : pill(false, '', 'failed')} ${esc(when(st.lastTest.at))} by ${esc(st.lastTest.by)}</span>` : ''}
+    </div></div>`;
+  if (!admin) return;
+  const f = el.querySelector('form');
+  const body = () => {
+    const b = { enabled: f.enabled.checked, categories: [...f.querySelectorAll('[name=cat]:checked')].map((x) => x.value), minLevel: f.minLevel.value, includeContent: f.includeContent.checked, tls13: f.tls13.checked };
+    for (const [k, , , kind] of FWD_FIELDS[d.id]) { const i = f.elements[k]; if (!i) continue; if (kind === 'secret') { if (i.value) b[k] = i.value; } else b[k] = kind === 'number' ? Number(i.value) : i.value; }
+    if (f.caCert.value.trim()) b.caCert = f.caCert.value.trim();
+    if (f.startFrom) b.startFrom = f.startFrom.value;
+    return b;
+  };
+  const act = (name, fn) => { const b = el.querySelector(`[data-act=${name}]`); if (b) b.addEventListener('click', (e) => busy(e.target, fn)); };
+  act('test', async () => { try { const r = await api('POST', `/api/forwarding/${d.id}/test`, body()); say(el, r.message); } catch (err) { say(el, err.message, true); } });
+  act('save', async () => {
+    const b = body();
+    if (b.includeContent && !c.includeContent) { if (!confirm(`Send conversation text (prompts and responses) to ${d.title}? Anyone with access there will be able to read it. Redaction set on this server is applied first. This choice is recorded in the audit log.`)) return; b.confirmContent = true; }
+    try { const nv = await api('PUT', `/api/forwarding/${d.id}`, b); const root2 = root; await renderForwarding(root2); say(root2.querySelector('#fwd-detail'), 'Saved.'); void nv; } catch (err) { say(el, err.message, true); }
+  });
+  act('retry', async () => { try { const r = await api('POST', `/api/forwarding/${d.id}/retry`); await renderForwarding(root); say(root.querySelector('#fwd-detail'), r.error ? 'Still failing; see the last error.' : `Sent ${r.sent} records.`, !!r.error); } catch (err) { say(el, err.message, true); } });
+  act('skip', async () => { if (!confirm(`Skip the ${st.backlog} records waiting for ${d.title}? They stay on this server but will not be sent there. This is recorded in the audit log.`)) return; try { await api('POST', `/api/forwarding/${d.id}/skip-backlog`); await renderForwarding(root); } catch (err) { say(el, err.message, true); } });
+}
+
+// ---- retention (local) ----
+async function renderRetention() {
+  const s = await api('GET', '/api/settings');
+  $('#settings [name=retentionValue]').value = s.retentionValue || s.retentionDays; $('#settings [name=retentionUnit]').value = s.retentionUnit || 'days'; $('#settings [name=legalHold]').checked = !!s.legalHold;
+}
+
+// ---- users and roles ----
+const ROLE_HELP = { admin: 'Admin: everything, including settings, users and API keys', auditor: 'Auditor: read everything, including conversation text, and export', security: 'Security: read events, logs and metadata; no conversation text' };
+async function renderUsers(el) {
+  const r = await api('GET', '/api/users');
+  el.innerHTML = `<h3>Users and roles</h3>
+    <p class="muted">Add the people who sign in to this console. They get a temporary password to change at first sign-in, or they sign in with single sign-on if it is set up.</p>
+    <form class="filters" data-form="add"><input name="email" type="email" placeholder="Email" required><input name="name" placeholder="Name (optional)">
+      <select name="role">${Object.keys(ROLE_HELP).map((k) => `<option value="${k}" ${k === 'auditor' ? 'selected' : ''}>${k}</option>`).join('')}</select>
+      <label class="row"><input type="checkbox" name="sso"> signs in with single sign-on only</label><button class="btn primary" type="submit">Add user</button></form>
+    <p class="muted small">${Object.values(ROLE_HELP).map(esc).join('<br>')}</p>
+    <div class="notice-box hidden" data-shown></div><p><span class="msg muted"></span></p>
+    <table><thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Sign-in</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead><tbody>${r.users.map((u) => `<tr data-email="${esc(u.email)}">
+      <td>${esc(u.email)}</td><td>${esc(u.name || '')}</td>
+      <td><select data-act="role">${Object.keys(ROLE_HELP).map((k) => `<option ${k === u.role ? 'selected' : ''}>${k}</option>`).join('')}</select></td>
+      <td>${u.local ? 'password' : 'single sign-on'}</td><td>${esc(u.lastLoginAt ? when(u.lastLoginAt) : 'never')}</td>
+      <td>${u.disabled ? '<span class="pill bad">disabled</span>' : u.locked ? '<span class="pill warn">locked</span>' : u.mustChange ? '<span class="pill">temporary password</span>' : pill(true, 'active', '')}</td>
+      <td>${u.local ? '<button class="btn small" data-act="reset">Reset password</button> ' : ''}<button class="btn small ${u.disabled ? '' : 'danger'}" data-act="toggle">${u.disabled ? 'Enable' : 'Disable'}</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No users yet.</td></tr>'}</tbody></table>`;
+  const showTemp = (email, pw) => { const shown = el.querySelector('[data-shown]'); shown.classList.remove('hidden'); shown.innerHTML = `Temporary password for <b>${esc(email)}</b> (shown once; give it to them privately):<br><code class="big">${esc(pw)}</code>`; };
+  el.querySelector('[data-form=add]').addEventListener('submit', async (e) => { e.preventDefault(); const f = e.target;
+    try { const c = await api('POST', '/api/users', { email: f.email.value, name: f.name.value, role: f.role.value, sso: f.sso.checked }); await renderUsers(el); if (c.temporaryPassword) showTemp(c.user.email, c.temporaryPassword); else say(el, 'Added. They sign in with single sign-on.'); } catch (err) { say(el, err.message, true); } });
+  el.querySelectorAll('tr[data-email]').forEach((tr) => { const email = tr.dataset.email; const path = '/api/users/' + encodeURIComponent(email);
+    tr.querySelector('[data-act=role]').addEventListener('change', async (e) => { try { await api('PATCH', path, { role: e.target.value }); say(el, `${email} is now ${e.target.value}.`); } catch (err) { say(el, err.message, true); renderUsers(el); } });
+    tr.querySelector('[data-act=toggle]').addEventListener('click', async (e) => { const dis = e.target.textContent === 'Disable'; if (dis && !confirm(`Disable ${email}? They are signed out everywhere.`)) return; try { await api('PATCH', path, { disabled: dis }); await renderUsers(el); } catch (err) { say(el, err.message, true); } });
+    const rs = tr.querySelector('[data-act=reset]'); if (rs) rs.addEventListener('click', async () => { if (!confirm(`Give ${email} a new temporary password?`)) return; try { const r2 = await api('POST', path + '/reset-password'); await renderUsers(el); showTemp(email, r2.temporaryPassword); } catch (err) { say(el, err.message, true); } });
+  });
+}
+
+// ---- single sign-on ----
+async function renderSso(el) {
+  const v = await api('GET', '/api/sso'); const L = v.lockedByServer || {};
+  const field = (name, label, value, ph = '', type = 'text') => `<label class="field">${esc(label)}${lockNote(L[name])}<input name="${name}" type="${type}" value="${esc(value || '')}" placeholder="${esc(ph)}" ${L[name] ? 'disabled' : ''} autocomplete="off"></label>`;
+  el.innerHTML = `<h3>Single sign-on</h3>
+    <p class="muted">Let people sign in with Google Workspace, Microsoft Entra ID, Okta or another OpenID Connect provider. In your provider, create a web app and use this redirect address:</p>
+    <code class="big">${esc(v.redirectUri)}</code>
+    <p>${v.enabled ? pill(true, 'On: ' + v.providerName, '') : pill(false, '', 'Off')}</p>
+    <form class="form-grid">
+      ${field('providerName', 'Button label', v.providerName, 'Google Workspace')}
+      ${field('issuer', 'Issuer address', v.issuer, 'https://accounts.google.com')}
+      ${field('clientId', 'Client ID', v.clientId)}
+      <label class="field">Client secret${lockNote(L.clientSecret)}<input name="clientSecret" type="password" placeholder="${v.secretSet ? 'saved (leave empty to keep it)' : 'client secret'}" ${L.clientSecret ? 'disabled' : ''} autocomplete="new-password"></label>
+      ${field('allowedDomains', 'Allowed email domains (comma separated)', (v.allowedDomains || []).join(', '), 'example.com')}
+      <label class="field">Role for people from these domains<select name="domainRole">${['auditor', 'security', 'admin'].map((k) => `<option ${k === v.domainRole ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+    </form>
+    <p class="muted small">People listed under Users and roles get the role set there. Anyone else from an allowed domain gets the role above. Everyone else is refused.</p>
+    <p><button class="btn" data-act="test" type="button">Test provider</button> <button class="btn primary" data-act="save" type="button">Save</button> ${v.enabled ? '<button class="btn danger" data-act="off" type="button">Turn off</button>' : ''} <span class="msg muted"></span></p>`;
+  const f = el.querySelector('form');
+  const body = () => { const b = {}; for (const i of f.querySelectorAll('input,select')) if (!i.disabled && (i.value || i.name !== 'clientSecret')) b[i.name] = i.value; return b; };
+  el.querySelector('[data-act=test]').addEventListener('click', (e) => busy(e.target, async () => { try { const r = await api('POST', '/api/sso/test', { issuer: f.issuer.value }); say(el, 'Provider found: ' + r.message); } catch (err) { say(el, err.message, true); } }));
+  el.querySelector('[data-act=save]').addEventListener('click', (e) => busy(e.target, async () => { try { await api('PUT', '/api/sso', body()); await renderSso(el); say(el, 'Saved. The sign-in page now offers this provider.'); } catch (err) { say(el, err.message, true); } }));
+  const off = el.querySelector('[data-act=off]'); if (off) off.addEventListener('click', (e) => { if (!confirm('Turn off single sign-on?')) return; busy(e.target, async () => { try { await api('PUT', '/api/sso', { clear: true }); await renderSso(el); } catch (err) { say(el, err.message, true); } }); });
+}
+
+// ---- backups: friendly schedule instead of cron ----
+const PRESETS = [['daily', 'Every day'], ['12h', 'Every 12 hours'], ['6h', 'Every 6 hours'], ['weekly', 'Every Sunday']];
+function scheduleToForm(cron) {
+  const sel = $('#backup-preset'); const hr = $('#backup-hour');
+  hr.innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')}:15</option>`).join('');
+  let preset = 'custom'; let hour = 3; const m = /^(\d+) (\S+) \* \* (\S+)$/.exec(cron.trim());
+  if (m && m[3] === '*' && /^\d+$/.test(m[2])) { preset = 'daily'; hour = Number(m[2]); } else if (m && m[3] === '0' && /^\d+$/.test(m[2])) { preset = 'weekly'; hour = Number(m[2]); } else if (m && m[2] === '*/12') preset = '12h'; else if (m && m[2] === '*/6') preset = '6h';
+  sel.innerHTML = PRESETS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('') + (preset === 'custom' ? `<option value="custom" data-cron="${esc(cron)}">Custom schedule set by the administrator</option>` : '');
+  sel.value = preset; hr.value = String(hour); const sync = () => $('#backup-time-l').classList.toggle('hidden', !['daily', 'weekly'].includes(sel.value)); sel.onchange = sync; sync();
+}
+function cronText(cron) {
+  const m = /^(\d+) (\S+) \* \* (\S+)$/.exec(String(cron || '').trim()); if (!m) return 'custom schedule (' + cron + ')';
+  const t = (h) => String(h).padStart(2, '0') + ':' + String(m[1]).padStart(2, '0') + ' UTC';
+  if (m[2] === '*/12') return 'every 12 hours'; if (m[2] === '*/6') return 'every 6 hours';
+  if (/^\d+$/.test(m[2])) return m[3] === '*' ? 'every day at ' + t(m[2]) : m[3] === '0' ? 'every Sunday at ' + t(m[2]) : 'custom schedule (' + cron + ')';
+  return 'custom schedule (' + cron + ')';
+}
+function formToSchedule() {
+  const p = $('#backup-preset').value; const h = $('#backup-hour').value;
+  return { daily: `15 ${h} * * *`, weekly: `15 ${h} * * 0`, '12h': '15 */12 * * *', '6h': '15 */6 * * *' }[p] || $('#backup-preset').selectedOptions[0].dataset.cron;
+}
+
+// ---- overview: clear status for admins ----
+async function systemStatus() {
+  const st = await api('GET', '/api/setup'); const s = st.steps;
+  const banner = $('#setup-banner');
+  if (!st.completed) { banner.classList.remove('hidden'); banner.innerHTML = 'Setup is not finished. <button class="btn primary small" id="resume-setup">Continue setup</button>'; $('#resume-setup').onclick = () => { sessionStorage.removeItem('gtobs-setup-later'); openWizard(); }; } else banner.classList.add('hidden');
+  let lake = null; try { lake = await api('GET', '/api/lake'); } catch (_) {}
+  const rows = [['Object storage', s.storage, 'connected', 'not set up', 'storage'], ['Streaming', s.streaming && !(lake && lake.lastError), lake && lake.lastError ? 'failing' : 'on', s.streaming ? 'failing' : 'off', 'streaming'],
+    ['Encryption', s.encryption, 'on', 'off', 'encryption'], ['Backups', s.backups, 'scheduled', 'off', null], ['Single sign-on', s.sso, 'on', 'off', 'sso'], ['Desktop apps', s.apiKeys, 'API key issued', 'no API key yet', null]];
+  $('#status').innerHTML = '<div class="kv">' + rows.map(([l, ok, y, n, sub]) => `<span class="muted">${esc(l)}</span><span>${pill(ok, y, n)} ${sub ? `<a href="#" data-goto="${sub}" class="small">change</a>` : ''}</span>`).join('') + '</div>';
+  $$('#status [data-goto]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); currentSub = a.dataset.goto; show('settings'); }));
+}
+
+// ---- first-run setup wizard ----
+const WIZ = [
+  { id: 'welcome', title: 'Welcome', render: async (el) => { const st = await api('GET', '/api/setup'); el.innerHTML = `<h3>Welcome</h3><p>This guide connects your storage, turns on streaming and encryption, schedules backups, adds the people who sign in and connects your first GT Edge Desktop app.</p>
+      <div class="kv"><span class="muted">Server master key</span><span>${st.masterKey ? pill(true, 'Ready (' + st.masterKey + ')', '') : pill(false, '', 'Missing: re-run the installer')}</span><span class="muted">Version</span><span>${esc(serverVersion || '')}</span></div>`; } },
+  { id: 'account', title: 'Your account', render: async (el) => { const st = await api('GET', '/api/setup');
+      el.innerHTML = `<h3>Your admin account</h3><p class="muted">You signed in with the setup token. Create your own admin account so that sign-ins are personal and audited by name. Add more people later under Settings, Users and roles.</p>
+      ${st.steps.account ? `<p>${pill(true, 'An admin account exists', '')}</p>` : ''}<div id="wiz-users"></div>`; await renderUsers(el.querySelector('#wiz-users')); const role = el.querySelector('[name=role]'); if (role && !st.steps.account) role.value = 'admin'; } },
+  { id: 'storage', title: 'Storage', render: (el) => renderStorage(el, { inWizard: true }) },
+  { id: 'streaming', title: 'Streaming and retention', render: async (el) => { el.innerHTML = '<div id="w-s"></div><hr><div id="w-r"></div>'; await renderStreaming(el.querySelector('#w-s'), { inWizard: true });
+      const s = await api('GET', '/api/settings'); const r = el.querySelector('#w-r');
+      r.innerHTML = `<h3>How long to keep records on this server</h3><form class="filters"><input name="v" type="number" min="1" max="3650" value="${esc(s.retentionValue || s.retentionDays)}" style="width:90px"><select name="u">${['days', 'weeks', 'months'].map((u) => `<option ${u === (s.retentionUnit || 'days') ? 'selected' : ''}>${u}</option>`).join('')}</select><button class="btn" type="submit">Save</button> <span class="msg muted"></span></form><p class="muted small">With streaming on, older records move to your bucket and stay searchable here.</p>`;
+      r.querySelector('form').addEventListener('submit', async (e) => { e.preventDefault(); try { await api('PUT', '/api/settings', { retentionValue: Number(e.target.v.value), retentionUnit: e.target.u.value }); say(r, 'Saved.'); } catch (err) { say(r, err.message, true); } }); } },
+  { id: 'encryption', title: 'Encryption', render: (el) => renderEncryption(el) },
+  { id: 'backups', title: 'Backups', render: async (el) => { const b = await api('GET', '/api/backups'); const s = b.settings || {};
+      el.innerHTML = `<h3>Backups</h3><p class="muted">A full encrypted copy of the database in your bucket, for disaster recovery.</p>${b.configured === false ? '<p class="bad">Set up object storage first.</p>' : ''}
+      <form class="filters"><label class="row"><input type="checkbox" name="enabled" ${s.enabled ? 'checked' : ''}> Back up ${esc(cronText(s.schedule || '15 3 * * *'))} and keep ${esc(s.retentionDays || 30)} days</label><span class="muted small">(change the schedule later under Backups)</span><button class="btn primary" type="submit">Save</button> <button class="btn" type="button" data-act="run">Back up now</button> <span class="msg muted"></span></form>`;
+      const f = el.querySelector('form');
+      f.addEventListener('submit', async (e) => { e.preventDefault(); try { await api('PUT', '/api/backups/settings', { enabled: f.enabled.checked, schedule: s.schedule || '15 3 * * *', retentionDays: s.retentionDays || 30, minKeep: s.minKeep || 7 }); say(el, 'Saved.'); } catch (err) { say(el, err.message, true); } });
+      el.querySelector('[data-act=run]').addEventListener('click', (e) => busy(e.target, async () => { try { const r = await api('POST', '/api/backups/run'); say(el, `Backup done (${bytes(r.size)}).`); } catch (err) { say(el, err.message, true); } })); } },
+  { id: 'sso', title: 'Sign-in', render: (el) => renderSso(el) },
+  { id: 'connect', title: 'Connect Desktop', render: async (el) => { const o = await api('GET', '/api/overview');
+      el.innerHTML = `<h3>Connect GT Edge Desktop</h3><p>In GT Edge Desktop, open Settings, GT Log Server (called Observability and Audit Server in Desktop 4.3.45 and earlier), and paste this address and an API key.</p><code class="big">${esc(o.ingestUrl)}</code>
+      <form class="filters" style="margin-top:10px"><input name="name" placeholder="Who or which computer is this key for?" required><button class="btn primary" type="submit">Create API key</button></form><div data-key></div>`;
+      el.querySelector('form').addEventListener('submit', async (e) => { e.preventDefault(); try { const k = await api('POST', '/api/keys', { name: e.target.name.value }); el.querySelector('[data-key]').innerHTML = `<p>API key (shown once):</p><code class="big">${esc(k.key)}</code>`; } catch (err) { el.querySelector('[data-key]').innerHTML = `<p class="bad">${esc(err.message)}</p>`; } }); } },
+  { id: 'finish', title: 'Finish', render: async (el) => { const st = await api('GET', '/api/setup'); const s = st.steps;
+      el.innerHTML = `<h3>Review</h3><div class="kv">${[['Admin account', s.account], ['Object storage', s.storage], ['Streaming', s.streaming], ['Encryption', s.encryption], ['Backups', s.backups], ['Single sign-on (optional)', s.sso], ['Desktop API key', s.apiKeys]].map(([l, ok]) => `<span class="muted">${l}</span><span>${pill(ok, 'done', 'not yet')}</span>`).join('')}</div>
+      <p class="muted">You can finish now and complete the rest later under Settings.</p>`; } },
+];
+let wizStep = 0; let serverVersion = '';
+function openWizard() { $('#setup-wizard').classList.remove('hidden'); wizGo(0); fetch('/auth/config').then((r) => r.json()).then((c) => { serverVersion = c.version || ''; }).catch(() => {}); }
+async function wizGo(i) {
+  wizStep = Math.max(0, Math.min(WIZ.length - 1, i));
+  $('#wiz-steps').innerHTML = WIZ.map((w, n) => `<li class="${n === wizStep ? 'on' : n < wizStep ? 'done' : ''}" data-n="${n}">${esc(w.title)}</li>`).join('');
+  $$('#wiz-steps li').forEach((li) => li.addEventListener('click', () => wizGo(Number(li.dataset.n))));
+  const body = $('#wiz-body'); body.innerHTML = '<p class="muted">Loading…</p>';
+  try { await WIZ[wizStep].render(body); } catch (err) { body.innerHTML = `<p class="bad">${esc(err.message)}</p>`; }
+  $('#wiz-back').disabled = wizStep === 0; $('#wiz-skip').classList.toggle('hidden', wizStep === 0 || wizStep === WIZ.length - 1);
+  $('#wiz-next').textContent = wizStep === WIZ.length - 1 ? 'Finish setup' : 'Next';
+}
+$('#wiz-back').addEventListener('click', () => wizGo(wizStep - 1));
+$('#wiz-skip').addEventListener('click', () => wizGo(wizStep + 1));
+$('#wiz-next').addEventListener('click', async () => {
+  if (wizStep < WIZ.length - 1) return wizGo(wizStep + 1);
+  try { await api('POST', '/api/setup/complete'); $('#setup-wizard').classList.add('hidden'); show('overview'); } catch (err) { alert(err.message); }
+});
+$('#wiz-close').addEventListener('click', () => { sessionStorage.setItem('gtobs-setup-later', '1'); $('#setup-wizard').classList.add('hidden'); show('overview'); });
+async function renderSetupGuide(el) {
+  el.innerHTML = '<h3>Setup guide</h3><p class="muted">Open the guided setup again to review every step.</p><button class="btn primary" type="button">Open setup guide</button>';
+  el.querySelector('button').addEventListener('click', () => { sessionStorage.removeItem('gtobs-setup-later'); openWizard(); });
+}
+
+boot().catch((e) => { document.body.textContent = 'Could not load: ' + e.message; });

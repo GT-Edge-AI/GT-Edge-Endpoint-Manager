@@ -1,0 +1,148 @@
+# Deploying GT Log Server
+
+## Quick install (recommended)
+
+On an Ubuntu 22.04+ or Debian 12+ server (2 GB RAM, 10 GB disk minimum):
+
+```bash
+git clone <this repository> gt-log && cd gt-log
+sudo ./install.sh
+```
+
+The installer asks two questions up front:
+
+1. **How Desktop apps reach the server**
+   - **Cloudflare hostname** (like the GT Edge AI OS server's Cloudflare install): you paste a Cloudflare API token, pick the account and enter a hostname such as `obs.example.com`. The installer creates a Cloudflare Tunnel and a proxied DNS record, and sets minimum TLS 1.3 for that hostname. No inbound port is opened on the server.
+   - **IP address / LAN**: the server serves HTTPS itself on `https://<ip>:8088`, TLS 1.3 only, with your certificate or a generated one (Desktop pins its fingerprint).
+2. **Encrypted volume for the database** (LUKS2), unless the machine already has full-disk encryption.
+
+It then installs Docker, generates all secrets, starts the stack, waits for the health check and adds a `gt-log` systemd unit so it starts at boot.
+
+### Cloudflare API token
+
+Create at dash.cloudflare.com → My Profile → API Tokens → Create Custom Token:
+
+| Permission | Why |
+|---|---|
+| Account → Cloudflare Tunnel → Edit | create the tunnel and its route |
+| Zone → Zone → Read | find the zone for your hostname |
+| Zone → DNS → Edit | create the CNAME to the tunnel |
+| Zone → Zone Settings → Edit | TLS 1.3 on, Always Use HTTPS, zone-wide minimum TLS if you choose it |
+| Zone → SSL and Certificates → Edit | per-hostname minimum TLS 1.3 |
+
+The token is held in memory only for the length of the install, passed to `curl` on stdin (so it never appears in the process list), and forgotten at the end. Only the tunnel's run token is saved, in `secrets/tunnel.env` (mode 600), because `cloudflared` needs it.
+
+If per-hostname TLS settings are not available on your plan, the installer offers the zone-wide minimum TLS 1.3 setting and asks first, because it applies to every hostname in the zone.
+
+### Unattended
+
+```bash
+sudo CF_API_TOKEN=… CF_ACCOUNT_ID=… OBS_HOSTNAME=obs.example.com OBS_ENCRYPT_VOLUME=yes OBS_VOLUME_GB=100 \
+  ./install.sh --mode cloudflare --unattended
+sudo OBS_IP=10.0.0.5 OBS_ENCRYPT_VOLUME=no ./install.sh --mode ip --unattended
+# with scheduled Backblaze B2 backups (keyID and applicationKey from the Backblaze console):
+sudo CF_API_TOKEN=… CF_ACCOUNT_ID=… OBS_HOSTNAME=obs.example.com OBS_BACKUP_PROVIDER=b2 OBS_BACKUP_BUCKET=audit-backups \
+  OBS_BACKUP_REGION=us-west-004 OBS_BACKUP_KEY_ID=… OBS_BACKUP_APP_KEY=… ./install.sh --mode cloudflare --unattended
+```
+
+## After install
+
+Everything after installation is done in the web console. No commands, configuration files or SQL are needed.
+
+1. Open the server address and sign in with the setup token: `sudo cat /opt/gt-log/secrets/obs_admin_token`.
+2. The **setup guide** opens and walks through:
+   1. your own admin account (a temporary password is shown once; you choose your own at first sign-in);
+   2. object storage: provider (AWS S3, Cloudflare R2, Backblaze B2, MinIO or other S3-compatible), bucket and keys, with a **Test connection** button; saving always tests first;
+   3. streaming to object storage and how long to keep records on the server;
+   4. encryption: status of the master key and storage keys, automatic rotation;
+   5. scheduled, encrypted backups, with **Back up now**;
+   6. single sign-on (optional) with a **Test provider** button, and more users with their roles;
+   7. your first Desktop API key and the address to paste into GT Edge Desktop.
+   Steps can be skipped and finished later; the overview shows what is still open, and everything stays changeable under **Settings**.
+3. In GT Edge Desktop (4.3.43 or later) → Settings → GT Log Server, turn it on, paste the address and key, press **Test connection**, and select what to send (Conversations is off until selected).
+4. Once personal accounts or single sign-on work, consider turning off the setup-token sign-in (`OBS_LOCAL_ADMIN_LOGIN=false`).
+5. Back up `secrets/obs_encryption_keys` (the master key) and, if present, `secrets/backup_keys` somewhere separate ([SECURITY.md](SECURITY.md)). Without the master key, neither the database nor the archive in object storage can be read.
+6. Test the restore procedure once ([BACKUP.md](BACKUP.md)).
+
+Settings given in `.env` or secret files still work and override the console; the console shows them as "set by server". On servers upgraded from 0.3.0, remove `OBS_LAKE_ENABLED`, `OBS_LAKE_FLUSH_SECONDS`, `OBS_OIDC_PROVIDER_NAME` and `OBS_OIDC_ALLOWED_DOMAINS` from `.env` if they were only copied from the example file, so that they can be managed in the console.
+
+## Product name and installations made before 0.5.0
+
+The product was renamed from GT Edge Observability and Audit Server to **GT Log Server** in 0.5.0. Nothing an existing installation depends on was renamed: environment variables keep the `OBS_` prefix, secret files keep their names (`obs_admin_token`, `obs_encryption_keys`), API paths and the `gtobs_` API key prefix are unchanged, and the database is untouched apart from the wording of one error message (migration `006_product_name.sql`).
+
+New installations use `/opt/gt-log`, the `gt-log` Docker Compose project (volume `gt-log_pgdata`), `/var/lib/gt-log` and `/etc/gt-log` for the optional encrypted volume, and the `gt-log.service` systemd unit. An installation made before 0.5.0 keeps `/opt/gt-obs`, the `gt-obs` Compose project and its `gt-obs_pgdata` volume, its LUKS volume and its Cloudflare tunnel; the installer detects it and keeps those names. Re-running the installer replaces `gt-obs.service` with `gt-log.service`. To upgrade without the installer, pull the new version into the existing directory and run `docker compose up -d --build` as before; the Compose project name stays `gt-obs` unless `COMPOSE_PROJECT_NAME` is set in `.env`. Do not add `COMPOSE_PROJECT_NAME=gt-log` to an existing installation, because the database volume is tied to the project name. The command line is `gt-log`; `gt-obs` remains as an alias.
+
+## Layout (`/opt/gt-log`, or `/opt/gt-obs` before 0.5.0)
+
+| Path | What |
+|---|---|
+| `.env` | settings (no secrets), mode 600 |
+| `secrets/` | database password, admin token, encryption keys, backup key, backup storage credentials, DB CA key, tunnel token; directory 700 (root only) |
+| `certs/db/` | database TLS certificate and CA certificate |
+| `certs/https/` | IP/LAN mode HTTPS certificate |
+| `docker-compose.yml` | `db` (PostgreSQL 17), `app`, `cloudflared` (profile `cloudflare`) |
+
+## Manual / existing PostgreSQL
+
+The app needs Node 20+ and PostgreSQL 13+. Migrations run automatically at start.
+
+```bash
+npm ci --omit=dev
+export DATABASE_URL=postgres://obs@db.internal:5432/obs OBS_DB_PASSWORD_FILE=/run/secrets/pgpass
+export OBS_DB_SSLMODE=verify-full OBS_DB_SSL_CA_FILE=/etc/ssl/obs-db-ca.crt
+export OBS_ENCRYPTION_KEYS_FILE=/run/secrets/obs_keys          # create with: node src/cli.js gen-encryption-key
+export OBS_ADMIN_TOKEN_FILE=/run/secrets/obs_admin_token
+export OBS_PUBLIC_URL=https://obs.example.com OBS_TRUST_PROXY=true
+node src/server.js
+```
+
+Behind your own reverse proxy (nginx, Caddy, a load balancer): terminate **TLS 1.3 only** there (`ssl_protocols TLSv1.3;`), forward `X-Forwarded-Proto: https` and `X-Forwarded-For`, set `OBS_TRUST_PROXY=true`, and keep the app port private. The app only trusts forwarded headers from private/loopback addresses.
+
+## Configuration reference
+
+See `.env.example`. Every secret can also be given as a file with the `_FILE` suffix: `DATABASE_URL_FILE`, `OBS_DB_PASSWORD_FILE`, `OBS_ADMIN_TOKEN_FILE`, `OBS_OIDC_CLIENT_SECRET_FILE`, `OBS_ENCRYPTION_KEYS_FILE`, `OBS_BACKUP_KEYS_FILE`, `OBS_BACKUP_S3_ACCESS_KEY_ID_FILE`, `OBS_BACKUP_S3_SECRET_ACCESS_KEY_FILE`.
+
+| Variable | Default | |
+|---|---|---|
+| `DATABASE_URL` | (required) | PostgreSQL URL. TLS options in the URL are ignored; use the two below. |
+| `OBS_DB_SSLMODE` | `require` | `verify-full` (compose default), `require`, or `disable` (tests only) |
+| `OBS_DB_SSL_CA_FILE` | | CA for `verify-full` |
+| `OBS_ENCRYPTION_KEYS` | (required) | `kid:base64key[,kid:base64key…]`, first one encrypts |
+| `OBS_PUBLIC_URL` | `http://localhost:8088` | address shown to admins and returned with keys |
+| `OBS_HOST` / `OBS_PORT` | `0.0.0.0` / `8088` | bind address |
+| `OBS_TLS_CERT` / `OBS_TLS_KEY` | | serve HTTPS directly (TLS 1.3 only) |
+| `OBS_TRUST_PROXY` | `false` | trust `X-Forwarded-*` from private addresses |
+| `OBS_REQUIRE_HTTPS` | `true` | refuse non-TLS requests (except from localhost) |
+| `OBS_LOCAL_RETENTION` | `30 days` | initial local retention in days, weeks or months (`90 days`, `12 weeks`, `6 months`); change in the UI. `OBS_RETENTION_DAYS` (0.1/0.2) is still honoured when this is not set |
+| `OBS_SEARCHABLE_MESSAGES` | `true` | keep log message text searchable |
+| `OBS_ADMIN_TOKEN` | | break-glass admin login and API bearer token |
+| `OBS_OIDC_*` | | single sign-on, see SSO.md |
+| `OBS_CAPTURE_CONTENT` | `true` | store conversation prompt and response text; `false` keeps only who, when, model, sizes and fingerprints |
+| `OBS_REDACTION` | `off` | `pii` or `custom` (`OBS_REDACT_PATTERNS`) to redact personal data and secrets in conversation text before storage |
+| `OBS_MAX_CONTENT_BYTES` | `262144` | longest prompt or response stored; longer text is cut and marked |
+| `OBS_ACCEPT_METRICS`, `OBS_ACCEPT_API_CALLS`, `OBS_ACCEPT_LOGS` | `true` | switch a category off on the server; ignored items are counted, not stored |
+| `OBS_FORWARDING` | `true` | `false` turns log forwarding to SIEM tools off for the whole server (destinations are configured in the console, all off by default; [FORWARDING.md](FORWARDING.md)) |
+| `OBS_FORWARDING_INTERVAL_SECONDS` | `5` | how often new records are forwarded |
+| `OBS_BACKUP_*` | | scheduled encrypted backups to S3-compatible storage, see [BACKUP.md](BACKUP.md) |
+| `OBS_LAKE_ENABLED` | `false` | stream every record to the same storage as an Iceberg table; see [SQL_ANALYTICS.md](SQL_ANALYTICS.md) |
+| `OBS_LAKE_FLUSH_SECONDS` | `5` | how often pending records are uploaded |
+| `OBS_LAKE_*`, `OBS_DUCKDB_*` | | tenant, prefix, batch size, backlog alerts, archive query limits; see `.env.example` |
+
+## Operations
+
+```bash
+cd /opt/gt-log
+docker compose ps                                   # status
+docker compose logs -f app                          # logs
+docker compose exec app node src/cli.js verify      # integrity check (exit 1 if broken)
+docker compose exec app node src/cli.js head        # chain head, to note down externally
+docker compose exec app node src/cli.js issue-key "Finance laptop"
+docker compose exec app node src/cli.js backup-now  # encrypted backup to object storage now (see BACKUP.md)
+docker compose exec app node src/cli.js backup-list
+docker compose exec app node src/cli.js lake-status  # streaming to object storage: watermark, backlog, last error
+docker compose exec app node src/cli.js lake-flush   # upload pending records now
+docker compose exec app node src/cli.js verify-lake  # verify the hash chain of the archived records
+docker compose exec db pg_dump -U obs obs | gzip > obs-$(date +%F).sql.gz   # manual dump (records stay encrypted)
+```
+
+Upgrades: pull the new version into `/opt/gt-log`, then `docker compose --profile cloudflare up -d --build`. Migrations run at start.

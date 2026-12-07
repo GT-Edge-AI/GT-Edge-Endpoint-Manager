@@ -1,0 +1,200 @@
+# GT Log Server change log
+
+Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
+
+## 0.6.0 (pre-release, internal)
+
+### Scope
+
+Adds forwarding of the audit trail to existing SIEM and log-collection tools: Splunk (HTTP Event Collector), Datadog Logs, Sumo Logic (HTTP source), IBM QRadar (syslog over TLS with LEEF 2.0), Elastic (Elasticsearch `_bulk`, ECS), generic syslog (RFC 5424 over TLS) and a generic HTTPS webhook. Forwarding is configured entirely in the web console and every destination is off until an administrator turns it on. Ingest, storage, the hash chain, the archive, backups and the Desktop protocol are unchanged. This pre-release is intended for internal evaluation.
+
+### Changes
+
+1. **Destinations.** Settings, Log forwarding (SIEM) shows one tile per destination with the provider's logo, its state (off, on, failing), the number of records waiting and the time of the last delivery. Each destination has its own settings panel with a **Test** button that sends one marked test event using the values in the form, without saving them.
+2. **Record types.** Per destination, the administrator chooses what is sent: server audit trail, AI conversations (metadata), events, API calls and network activity, application logs (from a minimum level), metrics and system snapshots. Metrics and system snapshots are not selected by default.
+3. **Conversation text.** Prompts and responses are excluded unless an administrator turns on the per-destination opt-in and confirms it. Without the opt-in a destination receives the same view as the security role. With it, the stored (already redacted) text is sent after the server's redaction rules are applied again, limited to 32 KB per field.
+4. **Event format.** Each event is the stored record with its id, sequence number and chain hashes, so that a SIEM can remove duplicates and an auditor can match it to the tamper-evident trail. Formats per destination follow the GT Edge Desktop forwarders (Desktop 4.3.42 and later): HEC JSON, Datadog intake v2, Sumo Logic NDJSON, LEEF 2.0 in RFC 5424, ECS documents with the record id as document id, RFC 5424 with structured data, and HMAC-SHA256-signed JSON batches.
+5. **Reliable delivery.** Each destination keeps its own cursor in the database, which advances only after the destination has accepted a batch (at least once). Failed batches are retried with exponential backoff (5 seconds to 15 minutes, with jitter). The backlog, last delivery, last error and next attempt are shown in the console. **Send now** retries at once; **Skip waiting records** moves the cursor to the newest record. Local retention does not remove records that an enabled destination has not received.
+6. **API.** `GET /api/forwarding` (all roles, without credentials), `PUT /api/forwarding/{id}`, `POST /api/forwarding/{id}/test`, `POST /api/forwarding/{id}/retry`, `POST /api/forwarding/{id}/skip-backlog` (admin). No existing endpoint changed.
+7. **Database.** Migration `007_forwarding.sql` adds the `forward_destinations` table. No existing table changes.
+8. **Configuration.** `OBS_FORWARDING=false` switches the feature off for the whole server; `OBS_FORWARDING_INTERVAL_SECONDS` (default 5) sets the sending interval. Both are optional.
+9. **Logos.** Provider logos are bundled with the web console (`public/logos/`) and are never loaded from other sites: Splunk, Datadog, Sumo Logic and Elastic from Simple Icons 16.39.0, and the IBM 8-bar logo for IBM QRadar from Wikimedia Commons. Syslog and webhook use generic icons. Sources and trademark notes are in `public/logos/README.md`.
+10. **Documentation.** New [docs/FORWARDING.md](docs/FORWARDING.md); SECURITY, DEPLOY, README and `.env.example` updated. Package and installer version 0.6.0.
+
+### Security and audit impact
+
+- **TLS only.** HTTPS and syslog over TLS. Plain HTTP and plain TCP or UDP syslog are not available. Server certificates are always verified, and verification cannot be switched off. An additional CA certificate can be supplied for a destination with a private CA. TLS 1.2 is the minimum, and TLS 1.3 can be required per destination.
+- **Credentials.** Destination credentials (HEC token, Datadog API key, Sumo Logic source address, Elastic API key, webhook authorization header and signing secret) are encrypted with the server master key (AES-256-GCM). They are never returned by the API, never written to the server log and never written to the audit log. Error messages returned by a destination are cleaned of credentials before they are stored, shown, logged or audited.
+- **Audit trail.** Configuration changes, content opt-in and opt-out, tests, the start of a delivery failure, an hourly reminder while it lasts, recovery and skipped backlogs are recorded as audit records in the hash chain. Changes record old and new values of plain settings and only the names of changed credentials.
+- **Access.** Only administrators can change destinations, run tests or skip a backlog. Auditors and security staff can view the forwarding status.
+- **Outbound connections.** The server now connects to the log destinations that an administrator turns on. It still never connects to Desktop endpoints.
+- **Integrity.** The hash chain and the integrity check are unchanged. Records forwarded to a destination are copies; GT Log Server remains the system of record.
+
+### Known limitations
+
+- **Delivery guarantee.** Delivery is at least once, not exactly once: a SIEM may receive an event twice after a failure or restart, always with the same id. Elastic removes duplicates automatically (document id). For the other destinations, duplicates are removed with the `id` field in the SIEM.
+- **Syslog acknowledgement.** RFC 5424/5425 syslog (QRadar and generic syslog) has no application-level acknowledgement. A batch counts as delivered when the TLS stream closes cleanly.
+- **Splunk.** Splunk HEC indexer acknowledgement is not used. A batch counts as delivered on an HTTP 200 response.
+- **Not available.** Client-certificate (mutual TLS) authentication to syslog receivers, Elastic Cloud ID and basic authentication, and CEF output are not available in this version.
+- **Backfill.** Records already archived to object storage and removed from local storage are not forwarded when a destination is turned on with "all records stored on this server".
+- **Retention.** While an enabled destination is failing, local retention keeps the records it has not received. An administrator can skip them in the console. Local storage can grow until the destination is repaired or skipped.
+- **Single instance.** Forwarding runs in the server process. Running several server instances against one database is not supported, as before.
+- **Verification.** The integrations were verified against mock endpoints using real TLS with a test CA. They were not verified against live Splunk, Datadog, Sumo Logic, QRadar or Elastic accounts.
+- **Logos.** IBM does not publish a separate QRadar logo for third-party use, so the IBM logo is shown with the product name.
+
+## 0.5.0 (pre-release, internal)
+
+### Scope
+
+Renames the product from GT Edge Observability and Audit Server to **GT Log Server** throughout the server stack: web console, API product fields, documentation, installer, container image, systemd unit, package and command line. Function, data formats, the ingest protocol and the security model are unchanged. Existing installations and GT Edge Desktop 4.3.43 and later continue to work without changes. The version is raised to 0.5.0 rather than 0.4.1 because names used in deployment (installation directory, Compose project, systemd unit, image and command name) change for new installations. This pre-release is intended for internal evaluation.
+
+### Changes
+
+1. **Product name.** The web console title, sign-in page, header, setup guide, Desktop connection instructions and change-password page show "GT Log Server".
+2. **API.** `GET /v1/info`, `GET /v1/ping` and `GET /auth/config` return `"product": "GT Log Server"`. `/v1/info` and `/v1/ping` add `"productId": "gt-log-server"`; `/v1/info` lists `formerNames`. No endpoint, field or header was removed or renamed.
+3. **Records and files written by the server.** New export manifests, backup manifests and archive table metadata carry the new product name. Exports, backups and archives written by earlier versions remain valid; their product field is not used for verification.
+4. **Database.** Migration `006_product_name.sql` changes only the wording of the append-only guard's error message. Triggers, tables and data are unchanged.
+5. **Installer.** New installations use `/opt/gt-log`, the `gt-log` Compose project (written to `.env` as `COMPOSE_PROJECT_NAME`), `/var/lib/gt-log` and `/etc/gt-log` for the optional encrypted volume, a `gt-log-<host>` Cloudflare tunnel and the `gt-log.service` systemd unit. Installations made before 0.5.0 are detected and keep `/opt/gt-obs`, the `gt-obs` Compose project and database volume, the LUKS volume and the tunnel; re-running the installer replaces `gt-obs.service` with `gt-log.service`. Installer version 0.5.0.
+6. **Container.** Image `gt-log-server:local` with OCI title "GT Log Server". The Compose service names (`db`, `app`, `cloudflared`) and the default Compose project name (`gt-obs`, kept so that existing database volumes stay attached) are unchanged.
+7. **Package and command line.** Package `gt-log-server`; command `gt-log`, with `gt-obs` kept as an alias.
+8. **Documentation.** All guides, the README files, the Desktop sender specification and the protocol description use the new name; the deployment guide describes the compatibility rules for existing installations.
+
+### Security and audit impact
+
+- No change to encryption, keys, access control, the hash chain or audit logging. Records, archives and backups written before the rename verify as before.
+- The append-only guard's behaviour is unchanged; only its error text names the new product.
+- API keys (`gtobs_` prefix), session cookies and secret file names are unchanged, so no credential is reissued or invalidated.
+
+### Known limitations
+
+- The GitHub repositories are still named GT-Edge-Observability-Server; renaming them requires an organisation administrator.
+- Environment variables keep the `OBS_` prefix, secret files keep their names (`obs_admin_token`, `obs_encryption_keys`), the API key prefix stays `gtobs_`, the database user and name stay `obs`, and backup object names keep the `gt-edge-audit` prefix. No `GT_LOG_*` aliases were introduced.
+- Existing installations keep the former directory, Compose project, volume, LUKS and tunnel names. Changing them would require moving the database volume and is not automated.
+- The reference client file keeps its name (`client/gtedge-obs-client.js`).
+- GT Edge Desktop shows the new name from 4.3.46; earlier Desktop versions show the former name but are otherwise fully compatible.
+- Verified with the automated test suite (including SeaweedFS) and a container build and run. The installer's upgrade path on a host with an existing installation was verified by unit tests of the name detection, not on a real host.
+
+## 0.4.0 (pre-release, internal)
+
+### Scope
+
+Adds server-side encryption of everything the server writes to object storage, and moves all post-deployment administration into the web console so that operating the server requires no programming, SQL, command-line or configuration-file skills. The ingest protocol and GT Edge Desktop are unchanged. Environment variables remain available as optional overrides.
+
+### Changes
+
+1. **Encryption of the archive before upload.** Parquet data files in object storage are encrypted with Parquet modular encryption (AES-GCM; pages and footer encrypted and authenticated). Iceberg manifests, manifest lists and table metadata files are sealed whole with AES-256-GCM, with the object name bound as additional authenticated data. `version-hint.text` holds only a version number and is not encrypted. Encryption is on by default (`OBS_LAKE_ENCRYPTION=true`).
+2. **Server-managed key hierarchy.** The master key (the existing record encryption key, `OBS_ENCRYPTION_KEYS`) wraps storage keys of 256 bits that are generated by the server and stored only in wrapped form (migration `005_keys_users.sql`, table `storage_keys`). Each archive file names its storage key. A keyring with the wrapped storage keys is kept in the bucket (`<prefix>/lake/_keys/keyring.json`) so that the archive can be recovered from the bucket and the master key.
+3. **Key rotation.** Storage keys rotate automatically (default every 90 days; 30, 90, 180, 365 days or never, set in the console) and on request (Settings, Encryption, Rotate storage key now). Files keep the key they were written with; retired keys remain available for reading. After a master key rotation, the console identifies storage keys still wrapped by the previous master key and re-wraps them on request.
+4. **Fail-closed behaviour.** With encryption on and no master key configured, the server uploads nothing and reports and audits the failure.
+5. **Transparent decryption.** Search, conversation views, the model report, overview counts, exports, retention purges and the integrity check read and decrypt archived records on the server. Archive reads use the server's catalog of archived files and their storage keys.
+6. **Tamper evidence for encrypted files.** A changed byte, a file written without the key, a swapped archive file or a moved or changed metadata file fails authentication or the hash-chain check. The integrity check names the affected file.
+7. **First-run setup guide.** After installation, an administrator signs in with the setup token printed by the installer and is guided through: own admin account, object storage with connection test, streaming and local retention, encryption, scheduled backups, single sign-on and users, and the first Desktop API key. Steps can be skipped and resumed; the overview shows the status of each area.
+8. **Settings in the web console.** New Settings sections: Object storage (provider, endpoint, region, bucket, folder, keys; Test connection; saving always tests first), Streaming (on/off, upload interval, status, Upload now), Encryption (status, storage keys, rotation, re-wrap, automatic rotation), Retention, Users and roles, Single sign-on (with Test provider), and Setup guide. Backups use a schedule picker instead of a cron expression. Values set in the server environment take precedence and are shown as "set by server".
+9. **Console user accounts.** Administrators add users with a role (admin, auditor, security). Local accounts receive a one-time temporary password that must be changed at first sign-in (enforced by the server), use scrypt password hashes and a minimum length of 12 characters, and are locked for 15 minutes after five failed sign-ins. Disabling a user ends their sessions immediately. Single sign-on users listed in the console receive the role set there; other users from an allowed domain receive the domain role chosen in the console.
+10. **Secrets entered in the console.** The storage secret key and the SSO client secret are stored encrypted with the master key, are never returned by the API and are never written to logs or the audit log.
+11. **Archive location protection.** Once archive files exist, the bucket, endpoint and folder cannot be changed in the console; credentials can still be changed.
+12. **Backups.** Backups now include console users, storage keys (wrapped), console settings and the archive catalog, so that a restored server reads the existing archive with the same master key.
+13. **Installer.** Object storage set-up is optional at install time; the closing message directs the administrator to the setup guide. The example environment file no longer sets streaming or single sign-on values, so that they can be managed in the console.
+14. **API.** New administrator endpoints: `/api/setup`, `/api/setup/complete`, `/api/storage`, `/api/storage/test`, `/api/lake/settings`, `/api/encryption`, `/api/encryption/rotate`, `/api/encryption/rewrap`, `/api/encryption/settings`, `/api/sso`, `/api/sso/test`, `/api/users`, `/api/users/{email}`, `/api/users/{email}/reset-password`; `POST /auth/login` accepts email and password; new `POST /auth/password`.
+15. **Documentation.** Updated security, analytics, deployment, backup and single sign-on guides.
+
+### Security and audit impact
+
+- Archive data and metadata in object storage are no longer readable by the storage provider or by anyone holding a copy of the bucket without the server's master key. Scheduled backups remain encrypted by the server as before.
+- Key material is never logged, returned by the API or written to the audit log. New audit entries: `storage_key.create`, `storage_key.rotate`, `storage_key.rewrap`, `storage_key.settings`.
+- Configuration changes made in the console are audited with the names of the changed fields and without secret values: `storage.update`, `storage.test`, `lake.settings`, `sso.update`, `sso.test`, `setup.complete`. User administration and sign-ins are audited: `user.create`, `user.update`, `user.password_reset`, `user.password_change`, `login`, `login.failed`.
+- The master key now also protects the storage keys and the console-stored secrets. Loss of the master key makes the database, the archive and the console-stored secrets unreadable. The master key must be backed up separately from the server and from the backups.
+- External SQL engines (Trino, Dremio, Spark, PyIceberg) cannot read the encrypted archive. Direct access requires `OBS_LAKE_ENCRYPTION=false`, which stores newly archived records unencrypted in the bucket (see docs/SQL_ANALYTICS.md).
+- Administrators can now change object storage and single sign-on settings without server access. These actions are limited to the admin role and are audited.
+
+### Known limitations
+
+- Restore from backup remains a command-line procedure for the server administrator, because a restore requires an empty database and any use of the web console writes audit records.
+- Archive files written by 0.3.0 remain unencrypted; they stay readable and are counted in Settings, Encryption. They are not re-encrypted.
+- Trino and Dremio cannot read the archive while encryption is on; there is no key-provider integration for external engines.
+- Rotating the master key requires a change to the server's key file and a restart, followed by Re-protect keys in the console. Local database records written under a previous master key still require that key until retention removes them.
+- Archive object names reveal the tenant, day, record type, first sequence number and storage key id. Object sizes and counts are visible to the storage provider.
+- Small Parquet files are not compacted, and unreferenced files left by interrupted uploads are not removed from the bucket.
+- Settings set in the server environment cannot be changed in the console. Servers upgraded from 0.3.0 keep the values in their `.env` until removed (see docs/DEPLOY.md).
+- Single sign-on remains OpenID Connect only; SAML is not supported.
+- Verified against an in-process S3-compatible test server and SeaweedFS, and in headless Chrome for the setup guide. Not verified against live AWS S3, Cloudflare R2 or Backblaze B2 accounts, or with a real identity provider (a simulated OpenID Connect provider was used). PyIceberg and Trino were not re-run for 0.4.0. The arm64 image was not built.
+
+## 0.3.0 (pre-release, internal)
+
+### Scope
+
+Adds near-real-time streaming of all audit records to the object storage the server is connected to, stored as an Apache Iceberg table of Parquet files, and local retention expressed in days, weeks or months. Records removed from local storage remain available to users through the existing search, conversation, model and export functions. All components run inside the server process; no additional service is required. The ingest protocol and GT Edge Desktop are unchanged.
+
+### Changes
+
+1. **Streaming to object storage.** When `OBS_LAKE_ENABLED=true`, the server uploads new records every few seconds (`OBS_LAKE_FLUSH_SECONDS`, default 5) to the bucket configured for backups (AWS S3, Cloudflare R2, Backblaze B2, MinIO or another S3-compatible store). All record types are included: administrative audit entries, conversations, events including API calls, logs, metrics and system information.
+2. **Iceberg and Parquet format.** Records are written as Parquet files in an Apache Iceberg (format version 2) table, partitioned by tenant (`OBS_LAKE_TENANT`), day and record type. The hash chain fields (`seq`, `hv`, `prev_hash`, `hash`) are stored with every row.
+3. **In-process implementation.** Parquet files are written by an embedded DuckDB engine; Iceberg manifests and table metadata are written by the server; the Iceberg catalog is kept in the server's PostgreSQL database in the layout of the Iceberg JDBC catalog (migration `004_lake.sql`). The DuckDB extensions used (`httpfs`, `avro`, `iceberg`) are included in the image at build time and are not downloaded at run time.
+4. **Exactly-once commit.** The catalog pointer and the upload watermark are updated in one database transaction after all files are uploaded. An interrupted upload leaves only unreferenced files and is repeated; records are neither skipped nor committed twice. Concurrent uploads are serialised.
+5. **Integrity before archiving.** Each record is checked against its hash before it is written. A mismatch stops streaming and is recorded in the audit log.
+6. **Unified queries.** Search, filters, time ranges, paging, conversation threads, conversation text search, the model report, the overview and auditor exports read recent records from PostgreSQL and older records from the Iceberg table, merge them by sequence number and remove duplicates. Users do not see or write SQL. Role restrictions and read auditing apply to archived records in the same way as to local records.
+7. **Integrity check over the archive.** The integrity check (web console, `GET /api/verify`) verifies the archived chain and its link to the local chain when streaming is enabled. New command `verify-lake`.
+8. **Local retention in days, weeks or months.** Configurable in the web console and by `OBS_LOCAL_RETENTION` (for example `6 months`). Months are calendar months. Settings saved by 0.1 or 0.2 (`retentionDays`) are preserved.
+9. **Retention after confirmed upload.** With streaming enabled, retention removes local records only up to the upload watermark. If object storage is unavailable, records are kept locally until upload succeeds.
+10. **Audit of streaming failures and backlog.** New audit entries `lake.failed`, `lake.recovered`, `lake.backlog` (thresholds `OBS_LAKE_BACKLOG_ALERT_RECORDS`, `OBS_LAKE_BACKLOG_ALERT_SECONDS`) and `lake.flush`. Streaming state is shown to administrators in Settings and by `GET /api/lake`.
+11. **Command line.** New commands `lake-status`, `lake-flush` and `verify-lake`.
+12. **Installer.** Offers streaming when a storage destination is configured (`OBS_LAKE_ENABLED`, `OBS_LAKE_FLUSH_SECONDS` in unattended mode).
+13. **Container image.** Base image changed from `node:22-alpine` to `node:22-bookworm-slim`, as required by the embedded engine (linux/amd64 and linux/arm64).
+14. **Documentation.** New guide [docs/SQL_ANALYTICS.md](docs/SQL_ANALYTICS.md) describing the table layout and, for administrators only, optional connection of DuckDB, Trino, Apache Spark, PyIceberg and Dremio, including an optional `dremio` Docker Compose profile that is not started by default. Updated security, deployment and backup guides.
+
+### Security and audit impact
+
+- **The archive in object storage is not encrypted by the server.** Records, including conversation text unless capture is disabled or redaction is enabled, are stored in plain form so that they can be queried and the hash chain verified. Server-side encryption, restricted credentials and access logging must be configured at the storage provider. Scheduled backups remain encrypted by the server.
+- External SQL engines read the bucket directly and are not subject to the server's roles or audit log. Their use is optional and limited to administrators; a read-only storage credential and the read-only database role described in the analytics guide are recommended.
+- Records are removed from local storage only after their upload is confirmed in the same transaction that commits the Iceberg table, and each removal leaves a chain anchor as before. The hash chain is verifiable across the archived and local records.
+- Storage credentials are read from secret files or the environment and are never logged, returned by the API or written to the audit log. Failure messages are scrubbed of credentials.
+- The server makes additional outbound connections to the configured object storage (uploads and reads of its own archive). It still initiates no connection to Desktop endpoints.
+
+### Known limitations
+
+- Each server must write to its own table location (distinct `OBS_BACKUP_S3_PREFIX`, `OBS_LAKE_PREFIX` or `OBS_LAKE_TABLE`). Two servers must not share one table.
+- Small Parquet files are not compacted, and expired snapshots and unreferenced files are not removed from the bucket. Table metadata keeps the latest 100 snapshots and manifests are merged above `OBS_LAKE_MAX_MANIFESTS`.
+- The archive is not subject to the local retention period. Retention of archived data must be managed by the organisation; storage lifecycle rules must not delete individual files under the table location, as this makes the table unreadable.
+- Text search in archived records uses case-insensitive substring matching, whereas local records use full-text matching; results can differ for some queries.
+- Device detail pages and metric charts show locally stored records only.
+- A rewritten archive file is reported by the integrity check as unreadable or as a content mismatch, depending on whether its size changed.
+- Verified against an in-process S3-compatible test server and SeaweedFS. Not verified against live AWS S3, Cloudflare R2 or Backblaze B2 accounts. The table was read by PyIceberg 0.12 and Trino 484; Dremio and Apache Spark connection steps were not run. The arm64 image was not built.
+
+## 0.2.0 (pre-release, internal)
+
+### Scope
+
+Renames the product to **GT Edge Observability and Audit Server** and extends it from a log collector to an audit trail of conversation activity and major system events, with scheduled backups to object storage.
+
+### Changes
+
+1. **Conversation audit trail.** New record type `conversation`: prompt and response with the model identifier and provider for each turn, user, device, thread and token counts. Accepts the field names sent by GT Edge Desktop 4.3.43 (`userPrompt`, `modelResponse`, string `model`, `chatId`) as well as `prompt`/`response`; accepts conversation items inside `events` with `kind: "conversation"`.
+2. **Event kinds.** `access` (sign-in and sign-out, role changes), `model_change`, `kill_switch`, `system`, `usage`, `api_call` and `network`. Every record carries an actor; records without one are attributed to `device:<id>`.
+3. **Metrics and API-call records** remain enabled; each can be disabled on the server (`OBS_ACCEPT_METRICS`, `OBS_ACCEPT_API_CALLS`, `OBS_ACCEPT_LOGS`). API-call records store no bodies, headers or query strings.
+4. **Role-based access.** New `security` role (events and access logs without conversation text). Conversation text is limited to `admin` and `auditor`; reads are recorded in the audit log.
+5. **Redaction.** Optional redaction of personal data and secrets in conversation text (`OBS_REDACTION=pii|custom`) and an option to store fingerprints only (`OBS_CAPTURE_CONTENT=false`).
+6. **Web console.** Conversations, Models (models in use, model changes, kill switch operations) and Backups views; updated overview.
+7. **Scheduled backups.** Cron-scheduled, administrator-configurable backups of PostgreSQL audit data, including the hash chain, to S3-compatible object storage: AWS S3, Cloudflare R2, **Backblaze B2** and MinIO. Backups are compressed and encrypted (AES-256-GCM) before upload, rotated by retention, and every run, rotation, test, settings change and restore is recorded in the audit log. Command-line `backup-now`, `backup-list` and `restore`. Documented restore procedure ([docs/BACKUP.md](docs/BACKUP.md)).
+8. **Installer.** Optional backup configuration (provider, bucket, credentials stored as secret files) and a separate backup encryption key.
+9. **Hash version 2.** The chain now also covers actor, model, provider and conversation identifier. Records written by 0.1.0 remain valid and verifiable.
+10. **Documentation.** Ingest protocol (schema 2), Desktop sender specification for GT Edge Desktop 4.3.43, security model, deployment and backup guides.
+
+### Security and audit impact
+
+- Conversation text is now stored. It is encrypted at rest, restricted by role, optionally redacted, and each read is logged.
+- The hash chain covers additional fields (`hv` 2). Verification of existing databases continues to work.
+- Backups leave the server only in encrypted form. Storage credentials are read from secret files or the environment and are never logged, returned by the API or written to the audit log.
+- The server makes outbound connections to the configured object storage when backups are enabled (upload and rotation only). It still initiates no connection to Desktop endpoints.
+
+### Known limitations
+
+- Upgrade from 0.1.0 was verified: existing records (hash version 1) continue to verify after migration 003.
+- Restore reads the backup into memory and must target an empty database.
+- Backups to AWS S3, Cloudflare R2 and Backblaze B2 were verified against a simulated S3 server and an S3-compatible gateway (SeaweedFS), not against live accounts of those providers.
+- SAML single sign-on is not available (OpenID Connect only).
+- Retention is measured from the time of receipt and removes the oldest records as one contiguous block.
+- Backblaze B2 retains deleted object versions until a lifecycle rule removes them ([docs/BACKUP.md](docs/BACKUP.md)).
+
+## 0.1.0
+
+First release: push-only ingest from GT Edge Desktop over TLS 1.3, per-device API keys, append-only SHA-256 hash-chained storage with verification, retention and legal hold, search and auditor export with integrity hashes, administrative audit log, AES-256-GCM encryption at rest, PostgreSQL over TLS 1.3, OpenID Connect single sign-on, and an installer with Cloudflare Tunnel support.
