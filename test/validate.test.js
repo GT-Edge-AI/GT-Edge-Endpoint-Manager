@@ -1,5 +1,5 @@
 'use strict';
-// 0.6.2: `install.sh --validate`, the super admin created by the installer, and the users CLI, against a real server (TLS 1.3,
+// 0.6.2: `install-gt-edge-endpoint-manager.sh --validate`, the super admin created by the installer, and the users CLI, against a real server (TLS 1.3,
 // self-signed) and database. "docker" is replaced by a shell function that runs the same commands locally.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -16,7 +16,7 @@ const hasOpenssl = spawnSync('openssl', ['version']).status === 0;
 const sh = (script, env) => new Promise((resolve) => { const p = spawn('bash', ['-c', script], { cwd: root, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true }); let stdout = '', stderr = ''; p.stdout.on('data', (d) => (stdout += d)); p.stderr.on('data', (d) => (stderr += d)); p.on('close', (status) => resolve({ status, stdout: stdout.replace(/\x1b\[[0-9;]*m/g, ''), stderr: stderr.replace(/\x1b\[[0-9;]*m/g, '') })); });
 const STUB = `docker() { shift; while [[ "$1" == --profile ]]; do shift 2; done; case "$1" in ps) echo abc ;; exec) shift; [[ "$1" == -T ]] && shift; local svc="$1"; shift; if [[ "$svc" == db ]]; then echo "127.0.0.1:5432 - accepting connections"; else ( cd "$ROOT" && "$@" ); fi ;; esac; }`;
 
-test('install.sh: super admin creation, --validate, --reset-admin and --add-user', { skip: (!hasOpenssl && 'openssl not installed') }, async () => {
+test('installer: super admin creation, --validate, --reset-admin and --add-user', { skip: (!hasOpenssl && 'openssl not installed') }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'obs-val-'));
   for (const d of ['certs/https', 'certs/db', 'secrets']) fs.mkdirSync(path.join(dir, d), { recursive: true });
   const r = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '400', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', path.join(dir, 'certs/https/server.key'), '-out', path.join(dir, 'certs/https/server.crt')]); assert.equal(r.status, 0);
@@ -27,7 +27,7 @@ test('install.sh: super admin creation, --validate, --reset-admin and --add-user
     const url = `https://127.0.0.1:${s.port}`;
     fs.writeFileSync(path.join(dir, '.env'), `OBS_PUBLIC_URL=${url}\nOBS_TLS_CERT=/https/server.crt\nOBS_TLS_KEY=/https/server.key\nOBS_PUBLISHED_PORT=${s.port}\n`);
     const env = { ROOT: root, OBS_PORT: String(s.port), OBS_TLS_CERT: path.join(dir, 'certs/https/server.crt'), OBS_TLS_KEY: path.join(dir, 'certs/https/server.key'), OBS_PUBLIC_URL: url, DATABASE_URL: h.TEST_DB, OBS_DB_SSLMODE: 'disable', OBS_ADMIN_TOKEN: h.ADMIN, OBS_ENCRYPTION_KEYS: h.ENC, OBS_ADMIN_EMAIL: 'tom@gtedge.ai' };
-    const pre = `source ./install.sh; ${STUB}; UNATTENDED=true; INSTALL_DIR='${dir}'; STACK_NAME=gt-log; load_install;`;
+    const pre = `source ./install-gt-edge-endpoint-manager.sh; ${STUB}; UNATTENDED=true; INSTALL_DIR='${dir}'; STACK_NAME=gt-edge-em; load_install;`;
     // 1. create the super admin: password is NOT in stdout/stderr, it is in the root-only file (no terminal here)
     const a = await sh(`${pre} ADMIN_SHOWN=false; setup_admin; echo DONE`, env);
     assert.equal(a.status, 0, a.stdout + a.stderr);
@@ -59,13 +59,13 @@ test('install.sh: super admin creation, --validate, --reset-admin and --add-user
     fs.rmSync(pwFile, { force: true });
     const dcfg = await sh(`${pre} ACTION_ARGS=("Lab PC" 3); desktop_config_cli`, env);
     assert.equal(dcfg.status, 0, dcfg.stdout + dcfg.stderr);
-    const cfgFile = path.join(dir, 'desktop-configs', 'GT-Log-Lab-PC.gtlogcfg'); assert.equal(fs.statSync(cfgFile).mode & 0o777, 0o600);
+    const cfgFile = path.join(dir, 'desktop-configs', 'GT-Edge-EM-Lab-PC.gtlogcfg'); assert.equal(fs.statSync(cfgFile).mode & 0o777, 0o600);
     const pass = fs.readFileSync(pwFile, 'utf8').trim(); assert.ok(!(dcfg.stdout + dcfg.stderr).includes(pass));
     const opened = await require('../src/desktopconfig').openConfig(fs.readFileSync(cfgFile, 'utf8'), pass);
     assert.equal(opened.payload.label, 'Lab PC'); assert.match(opened.payload.server.tlsSha256, /^[0-9a-f]{64}$/);
     // typed passphrase goes through stdin
-    const typed = await sh(`${pre} GTLOG_CONFIG_PASSPHRASE='typed passphrase 123'; ACTION_ARGS=("Lab PC 2"); desktop_config_cli`, env);
-    assert.equal(typed.status, 0, typed.stdout + typed.stderr); await require('../src/desktopconfig').openConfig(fs.readFileSync(path.join(dir, 'desktop-configs', 'GT-Log-Lab-PC-2.gtlogcfg'), 'utf8'), 'typed passphrase 123');
+    const typed = await sh(`${pre} GTEM_CONFIG_PASSPHRASE='typed passphrase 123'; ACTION_ARGS=("Lab PC 2"); desktop_config_cli`, env);
+    assert.equal(typed.status, 0, typed.stdout + typed.stderr); await require('../src/desktopconfig').openConfig(fs.readFileSync(path.join(dir, 'desktop-configs', 'GT-Edge-EM-Lab-PC-2.gtlogcfg'), 'utf8'), 'typed passphrase 123');
     // 5c. --configure-sso: host name, new certificate that keeps the IP, settings root-only, secret never printed
     const SECRET = 'GOCSPX-test-secret-' + Math.random().toString(36).slice(2);
     const sso = await sh(`${pre} chown() { :; }; PUBLIC_URL='https://10.32.1.22:8088'; configure_sso`, { ...env, OBS_SSO_HOSTNAME: 'logs.gtedge.ai', OBS_OIDC_CLIENT_ID: '123-abc.apps.googleusercontent.com', OBS_OIDC_CLIENT_SECRET: SECRET, OBS_SSO_DOMAIN: 'gtedge.ai' });

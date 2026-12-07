@@ -24,7 +24,7 @@ function cpuLacksAvx2(cpuinfo, platform = process.platform, arch = process.arch)
 }
 function assertCpuSupported() {
   let info = ''; try { info = fs.readFileSync('/proc/cpuinfo', 'utf8'); } catch (_) { return; }
-  if (cpuLacksAvx2(info)) throw new Error('This server\'s CPU does not report AVX2, which the streaming and archive engine (DuckDB) needs. If this is a virtual machine, set its CPU type to "host" (or enable AVX2) and restart it. Everything else in GT Log Server keeps working; only streaming to object storage and archive reads are unavailable.');
+  if (cpuLacksAvx2(info)) throw new Error('This server\'s CPU does not report AVX2, which the streaming and archive engine (DuckDB) needs. If this is a virtual machine, set its CPU type to "host" (or enable AVX2) and restart it. Everything else in GT Endpoint Manager keeps working; only streaming to object storage and archive reads are unavailable.');
 }
 
 async function openDuck(cfg, { s3 = true } = {}) {

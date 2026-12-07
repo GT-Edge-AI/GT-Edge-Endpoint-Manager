@@ -1,5 +1,5 @@
 'use strict';
-// GT Log Server (formerly GT Edge Observability and Audit Server): reference client for the GT Edge Desktop opt-in sender.
+// GT Edge Endpoint Manager: reference client for the GT Edge Desktop opt-in sender.
 // No dependencies, Node 18+ / Electron main process.
 //
 //   const { ObsClient } = require('./gtedge-obs-client');
@@ -29,7 +29,7 @@ class ObsClient {
     const u = new URL(url);
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
     if (u.protocol !== 'https:' && !(allowInsecureLocalhost && local && u.protocol === 'http:')) throw new Error('The server address must start with https:// (TLS 1.3 is required)');
-    if (!apiKey || !String(apiKey).startsWith('gtobs_')) throw new Error('That does not look like a GT Log Server API key (they start with gtobs_)');
+    if (!apiKey || !String(apiKey).startsWith('gtobs_')) throw new Error('That does not look like a GT Edge Endpoint Manager API key (they start with gtobs_)');
     this.base = u.origin + u.pathname.replace(/\/+$/, '');
     this.u = u; this.apiKey = apiKey; this.deviceId = deviceId || crypto.randomUUID();
     this.device = { id: this.deviceId, ...device, app };

@@ -261,8 +261,8 @@ function createStore(db, cipher, cfg, redactor) {
     return { id, name, key: plain, prefix: keys.displayPrefix(plain), deviceId: deviceId || null, endpoint: cfg.publicUrl + '/v1/ingest', publicUrl: cfg.publicUrl, shownOnce: true };
   }
   async function listKeys() {
-    return db.all(`SELECT k.id, k.name, k.prefix, k.device_id, k.note, k.created_at, k.last_used_at, k.last_ip, k.revoked_at, k.rotated_from, k.rotated_to, d.name AS device_name, d.hostname
-                   FROM api_keys k LEFT JOIN devices d ON d.id = k.device_id ORDER BY k.revoked_at IS NOT NULL, k.created_at DESC`);
+    return db.all(`SELECT k.id, k.name, k.prefix, k.device_id, k.note, k.created_at, k.last_used_at, k.last_ip, k.revoked_at, k.rotated_from, k.rotated_to, d.name AS device_name, d.hostname, k.profile_id, k.profile_version_seen, k.profile_seen_at, p.name AS profile_name, p.version AS profile_version
+                   FROM api_keys k LEFT JOIN devices d ON d.id = k.device_id LEFT JOIN endpoint_profiles p ON p.id = k.profile_id ORDER BY k.revoked_at IS NOT NULL, k.created_at DESC`);
   }
   async function revokeKey(id, actor, reason) {
     const k = await db.get('SELECT id, name, revoked_at FROM api_keys WHERE id = $1', [id]); if (!k) throw httpErr(404, 'no such key');
@@ -280,11 +280,12 @@ function createStore(db, cipher, cfg, redactor) {
   }
   // Rotate: new key for the same device, old key revoked at once.
   async function rotateKey(id, actor) {
-    const k = await db.get('SELECT id, name, device_id, note, revoked_at FROM api_keys WHERE id = $1', [id]); if (!k) throw httpErr(404, 'no such key');
+    const k = await db.get('SELECT id, name, device_id, note, revoked_at, profile_id FROM api_keys WHERE id = $1', [id]); if (!k) throw httpErr(404, 'no such key');
     if (k.revoked_at) throw httpErr(409, 'key is already revoked; issue a new one instead');
     await db.run('UPDATE api_keys SET revoked_at = now() WHERE id = $1', [id]);
     const fresh = await createKey({ name: k.name, deviceId: k.device_id, note: k.note }, actor, id);
     await db.run('UPDATE api_keys SET rotated_to = $1 WHERE id = $2', [fresh.id, id]);
+    if (k.profile_id) await db.run('UPDATE api_keys SET profile_id = $1 WHERE id = $2', [k.profile_id, fresh.id]);   // 0.6.5: the profile stays with the device
     if (k.device_id) await db.run('UPDATE devices SET key_id = $1 WHERE id = $2', [fresh.id, k.device_id]);
     return fresh;
   }

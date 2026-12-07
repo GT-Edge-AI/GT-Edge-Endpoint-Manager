@@ -171,16 +171,15 @@ test('Desktop 4.3.43 payload shape: schema 1, conversations inside events, userP
   } finally { await s.stop(); }
 });
 
-test('product name: GT Log Server, with former names reported for compatibility', async () => {
+test('product name: GT Edge Endpoint Manager (clean rename in 0.6.5, no former names)', async () => {
   const { boot: b } = require('./helpers'); const s2 = await b();
   try {
-    const info = (await s2.api('GET', '/v1/info')).body; assert.equal(info.product, 'GT Log Server'); assert.equal(info.productId, 'gt-log-server');
-    assert.ok(info.formerNames.includes('GT Edge Observability and Audit Server'));
-    assert.equal((await s2.api('GET', '/auth/config')).body.product, 'GT Log Server');
+    const info = (await s2.api('GET', '/v1/info')).body; assert.equal(info.product, 'GT Edge Endpoint Manager'); assert.equal(info.productId, 'gt-edge-endpoint-manager'); assert.equal(info.formerNames, undefined);
+    assert.equal((await s2.api('GET', '/auth/config')).body.product, 'GT Edge Endpoint Manager');
     const key = (await s2.admin('POST', '/api/keys', { name: 'k' })).body.key; assert.match(key, /^gtobs_/, 'API key prefix unchanged for Desktop 4.3.43+');
-    const ping = (await s2.api('GET', '/v1/ping', null, { authorization: 'Bearer ' + key })).body; assert.equal(ping.ok, true); assert.equal(ping.product, 'GT Log Server');
-    const html = (await s2.api('GET', '/')).text; assert.match(html, /<title>GT Log Server<\/title>/); assert.ok(!/Observability and Audit<\/b>/.test(html));
-    await assert.rejects(s2.sql('UPDATE records SET type = type'), /GT Log Server: UPDATE on records is not allowed/);
-    const exp = await s2.admin('GET', '/api/export?format=json'); assert.equal(JSON.parse(exp.text).manifest.product, 'GT Log Server');
+    const ping = (await s2.api('GET', '/v1/ping', null, { authorization: 'Bearer ' + key })).body; assert.equal(ping.ok, true); assert.equal(ping.product, 'GT Edge Endpoint Manager');
+    const html = (await s2.api('GET', '/')).text; assert.match(html, /<title>GT Edge Endpoint Manager<\/title>/); assert.ok(!/Observability and Audit<\/b>/.test(html));
+    await assert.rejects(s2.sql('UPDATE records SET type = type'), /GT Edge Endpoint Manager: UPDATE on records is not allowed/);
+    const exp = await s2.admin('GET', '/api/export?format=json'); assert.equal(JSON.parse(exp.text).manifest.product, 'GT Edge Endpoint Manager');
   } finally { await s2.stop(); }
 });

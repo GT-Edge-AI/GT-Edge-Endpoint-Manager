@@ -1,5 +1,5 @@
 'use strict';
-// GT Log Server web UI. Plain JS, no build step, no third-party code.
+// GT Edge Endpoint Manager web UI. Plain JS, no build step, no third-party code.
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -57,11 +57,17 @@ $('#change-password-form').addEventListener('submit', async (e) => {
 });
 $('#logout').addEventListener('click', async () => { await fetch('/auth/logout', { method: 'POST' }); location.reload(); });
 
-$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) show(b.dataset.tab); });
+$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) { show(b.dataset.tab); setNav(false); } });
+// 0.6.5 mobile: the section menu collapses behind a Menu button on narrow screens
+function setNav(open) { $('#app-header').classList.toggle('nav-open', open); $('#nav-toggle').setAttribute('aria-expanded', String(open)); }
+$('#nav-toggle').addEventListener('click', () => setNav(!$('#app-header').classList.contains('nav-open')));
+// 0.6.5 mobile: each table cell carries its column name, so tables can be shown as cards on a phone
+function labelTables(root = document) { for (const t of root.querySelectorAll('table')) { const h = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim()); if (!h.length) continue; t.classList.add('rt'); for (const tr of t.querySelectorAll('tbody tr')) [...tr.children].forEach((td, i) => { if (!td.hasAttribute('data-label') && h[i]) td.setAttribute('data-label', h[i]); }); } }
+new MutationObserver(() => labelTables($('main'))).observe(document.querySelector('main'), { childList: true, subtree: true });
 function show(tab) {
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('main > section').forEach((s) => s.classList.toggle('hidden', s.id !== 'tab-' + tab));
-  ({ overview, conversations, models, backups, devices, records: () => records(lastFilter), audit, keys, integrity: async () => {}, settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
+  ({ overview, conversations, models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
 }
 
 async function overview() {
@@ -70,6 +76,7 @@ async function overview() {
   $('#tiles').innerHTML = tiles.map(([l, n]) => `<div class="tile"><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join('');
   $('#ingest-url').textContent = o.ingestUrl;
   if (me.role === 'admin') systemStatus().catch(() => {});
+  integrityBanner().catch(() => {});
   $('#protection').innerHTML = `<div class="kv">
     <span class="muted">Records at rest</span><span>${o.encryption.atRest ? `<span class="pill ok">Encrypted (AES-256-GCM, key ${esc(o.encryption.activeKeyId)})</span>` : '<span class="pill bad">Not encrypted</span>'}</span>
     <span class="muted">Desktop connections</span><span>HTTPS with TLS 1.3, one API key per app</span>
@@ -175,14 +182,117 @@ async function audit() {
   $('#audit-table tbody').innerHTML = r.records.map((x) => `<tr><td>${x.seq}</td><td>${esc(when(x.ts))}</td><td>${esc(x.name)}<div class="muted small">${esc(x.data && x.data.actor ? [x.data.actor.method, x.data.actor.ip].filter(Boolean).join(' · ') : '')}</div></td><td><span class="pill ${/failed|revoke/.test(x.kind) ? 'bad' : ''}">${esc(x.kind)}</span></td><td class="msg">${esc(x.message)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No admin actions yet.</td></tr>';
 }
 
+// ---- Endpoint profiles (0.6.5): what each GT Edge Desktop endpoint may use, signed and pulled by Desktop on every sync ----
+let profCat = null;
+async function endpoints() {
+  const el = $('#endpoints');
+  profCat = profCat || await api('GET', '/api/profiles/catalog');
+  const r = await api('GET', '/api/profiles');
+  if (!profCat.serverMode) { el.innerHTML = `<div class="card"><h3>Endpoint profiles</h3><p>Lock the Deployment country first. Profiles take their data mode from it.</p><p><button class="btn primary" type="button" data-goto-dep>Open Deployment country</button></p></div>`; el.querySelector('[data-goto-dep]').onclick = () => { currentSub = 'deployment'; show('settings'); }; return; }
+  const active = r.profiles.filter((p) => !p.archived_at);
+  el.innerHTML = `<div class="card"><div class="card-head"><h3>Endpoint profiles</h3><button class="btn primary" type="button" data-act="new">New profile</button></div>
+    <p class="muted">A profile sets what a GT Edge Desktop app may use: models, engines, data mode, providers, logging and updates. Each saved version is signed by this server. Desktop picks up changes on its next sync.</p>
+    <div class="cards-table">${active.map((p) => `<div class="row-card">
+      <div class="rc-main"><b>${esc(p.name)}</b> <span class="pill">v${p.version}</span> <span class="pill ok">${esc((profCat.modes.find((m) => m.id === p.profile.dataMode) || {}).label || p.profile.dataMode)}</span>${p.profile.localModelsOnly ? ' <span class="pill warn">Local models only</span>' : ''}
+        <div class="muted small">${p.profile.models.allow.length + p.profile.models.custom.length} models, ${esc(p.profile.engines.join(', '))}, logging ${esc(p.profile.telemetry.level)}, updates ${esc(p.profile.updates.channel)}${p.profile.updates.pinnedVersion ? ' ' + esc(p.profile.updates.pinnedVersion) : ''}</div>
+        <div class="muted small">${p.devices} device(s), ${p.current} on the latest version. Changed ${esc(when(p.updated_at))} by ${esc(p.updated_by || '')}</div></div>
+      <div class="rc-act"><button class="btn small" data-edit="${esc(p.id)}">Edit</button> <button class="btn small" data-cfg="${esc(p.id)}">Desktop config</button>${p.devices ? '' : ` <button class="btn small danger" data-arch="${esc(p.id)}">Archive</button>`}</div>
+    </div>`).join('') || '<p class="muted">No profiles yet. Create one, then issue a Desktop config with it or assign it to devices under API keys.</p>'}</div>
+    <p class="muted small">${esc(profCat.blockedNote)}</p></div>
+    <div id="profile-editor"></div>`;
+  el.querySelector('[data-act=new]').onclick = () => editProfile(null);
+  $$('#endpoints [data-edit]').forEach((b) => { b.onclick = () => editProfile(active.find((p) => p.id === b.dataset.edit)); });
+  $$('#endpoints [data-cfg]').forEach((b) => { b.onclick = () => { show('keys'); setTimeout(() => { const s = $('#desktop-connect select[name=profileId]'); if (s) { s.value = b.dataset.cfg; s.scrollIntoView({ block: 'center' }); } }, 600); }; });
+  $$('#endpoints [data-arch]').forEach((b) => { b.onclick = async () => { if (!confirm('Archive this profile?')) return; try { await api('POST', `/api/profiles/${b.dataset.arch}/archive`); endpoints(); } catch (err) { alert(err.message); } }; });
+}
+function editProfile(p) {
+  const c = profCat; const v = p ? p.profile : c.defaults; const box = $('#profile-editor');
+  const chk = (name, val, label, extra = '') => `<label class="check"><input type="checkbox" name="${name}" value="${esc(val)}" ${extra}> ${label}</label>`;
+  const has = (arr, x) => (arr || []).includes(x);
+  box.innerHTML = `<form class="card" id="prof-form">
+    <h3>${p ? 'Edit ' + esc(p.name) + ' (v' + p.version + ')' : 'New endpoint profile'}</h3>
+    <div class="form-grid">
+      <label class="field">Name<input name="name" required maxlength="80" value="${esc(p ? p.name : '')}" placeholder="Finance laptops"></label>
+      <label class="field">Data mode<select name="dataMode">${c.modes.map((m) => `<option value="${m.id}" ${m.id === v.dataMode ? 'selected' : ''}>${esc(m.label)}${m.id === c.serverMode ? ' (this server)' : ''}</option>`).join('')}</select><span class="muted small">The server's locked mode, or stricter.</span></label>
+      <label class="field">Updates<select name="channel">${c.channels.map((x) => `<option value="${x}" ${x === v.updates.channel ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+      <label class="field">Pinned version<input name="pinnedVersion" value="${esc(v.updates.pinnedVersion || '')}" placeholder="4.3.65" inputmode="decimal"></label>
+      <label class="field">Logging level<select name="level">${c.levels.map((x) => `<option value="${x}" ${x === v.telemetry.level ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+      <label class="field">Max output tokens<input name="maxTokens" type="number" min="0" value="${esc(v.limits.maxTokens)}" inputmode="numeric"></label>
+      <label class="field">Context size<input name="contextSize" type="number" min="512" value="${esc(v.limits.contextSize)}" inputmode="numeric"></label>
+      <label class="field">Monthly budget (USD, 0 = none)<input name="monthlyBudgetUsd" type="number" min="0" value="${esc(v.limits.monthlyBudgetUsd)}" inputmode="numeric"></label>
+    </div>
+    <fieldset><legend>Models allowed</legend><div class="check-grid">${c.models.map((m) => chk('model', m.id, `${esc(m.name)} <span class="muted small">${esc(m.official || '')}</span>`, has(v.models.allow, m.id) ? 'checked' : '')).join('')}</div>
+      <label class="field">Other models, one per line (Ollama tag or Hugging Face repo)<textarea name="custom" rows="3" placeholder="ollama:llama3.2:3b">${esc((v.models.custom || []).join('\n'))}</textarea></label></fieldset>
+    <fieldset><legend>Engines</legend><div class="check-grid">${c.engines.map((e) => chk('engine', e.id, esc(e.name), has(v.engines, e.id) ? 'checked' : '')).join('')}</div>
+      ${chk('localModelsOnly', '1', 'Local models only (EMCON / Sterile in US Military)', v.localModelsOnly ? 'checked' : '')}</fieldset>
+    <fieldset data-remote><legend>Inference providers</legend><input type="search" name="pfilter" placeholder="Filter providers" aria-label="Filter providers">
+      <div class="check-grid scroll-list" data-plist>${c.providers.map((x) => chk('provider', x.id, `${esc(x.name)} <span class="muted small">${esc(x.country || '')}</span>`, has(v.providers, x.id) ? 'checked' : '')).join('')}</div>
+      <p class="muted small">US Military uses FedRAMP services instead:</p><div class="check-grid">${c.fedramp.map((x) => chk('fedramp', x.id, `${esc(x.provider)} ${esc(x.offering)} <span class="muted small">${esc(x.level)}</span>`, has(v.fedramp, x.id) ? 'checked' : '')).join('')}</div></fieldset>
+    <fieldset><legend>Features and logging</legend><div class="check-grid">
+      ${[['documents', 'My documents'], ['serverDocuments', 'Server documents'], ['webSearch', 'Web search (US Business only)'], ['imageGeneration', 'Image generation'], ['videoGeneration', 'Video generation'], ['agents', 'Agents'], ['customLogo', 'Own logo']].map(([k, l]) => chk('f_' + k, '1', l, v.features[k] ? 'checked' : '')).join('')}
+      ${[['enabled', 'Send telemetry'], ['conversations', 'Conversations'], ['systemEvents', 'System events'], ['accessLogs', 'Access logs'], ['modelChanges', 'Model changes']].map(([k, l]) => chk('t_' + k, '1', l, v.telemetry[k] ? 'checked' : '')).join('')}
+      ${chk('lockSettings', '1', 'Users cannot change these settings in Desktop', v.lockSettings ? 'checked' : '')}
+      ${chk('budgetHardStop', '1', 'Stop at the budget', v.limits.budgetHardStop ? 'checked' : '')}</div></fieldset>
+    <label class="field">Notes<input name="notes" maxlength="500" value="${esc(v.notes || '')}"></label>
+    <div class="row-end"><button class="btn" type="button" data-act="cancel">Cancel</button> <button class="btn primary" type="submit">${p ? 'Save new version' : 'Create profile'}</button></div>
+    <p class="msg muted"></p></form>`;
+  const f = $('#prof-form'); f.scrollIntoView({ block: 'start' });
+  f.pfilter.addEventListener('input', () => { const q = f.pfilter.value.toLowerCase(); $$('#prof-form [data-plist] .check').forEach((l) => { l.classList.toggle('hidden', !!q && !l.textContent.toLowerCase().includes(q)); }); });
+  f.querySelector('[data-act=cancel]').onclick = () => { box.innerHTML = ''; };
+  const vals = (n) => $$(`#prof-form [name=${n}]:checked`).map((x) => x.value);
+  const on = (n) => !!f.querySelector(`[name=${n}]`).checked;
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = { name: f.name.value, dataMode: f.dataMode.value, localModelsOnly: on('localModelsOnly'),
+      models: { allow: vals('model'), custom: f.custom.value.split('\n').map((x) => x.trim()).filter(Boolean) }, engines: vals('engine'), providers: vals('provider'), fedramp: vals('fedramp'),
+      telemetry: { level: f.level.value, enabled: on('t_enabled'), conversations: on('t_conversations'), systemEvents: on('t_systemEvents'), accessLogs: on('t_accessLogs'), modelChanges: on('t_modelChanges') },
+      updates: { channel: f.channel.value, pinnedVersion: f.pinnedVersion.value },
+      features: Object.fromEntries(['documents', 'serverDocuments', 'webSearch', 'imageGeneration', 'videoGeneration', 'agents', 'customLogo'].map((k) => [k, on('f_' + k)])),
+      limits: { maxTokens: Number(f.maxTokens.value), contextSize: Number(f.contextSize.value), monthlyBudgetUsd: Number(f.monthlyBudgetUsd.value), budgetHardStop: on('budgetHardStop') },
+      lockSettings: on('lockSettings'), notes: f.notes.value };
+    try { await api(p ? 'PUT' : 'POST', p ? `/api/profiles/${p.id}` : '/api/profiles', body); box.innerHTML = ''; endpoints(); } catch (err) { say(f, err.message, true); }
+  });
+}
+
+// ---- Code integrity (0.6.5): signed release manifest, checked at start and every few minutes ----
+async function codeIntegrity() {
+  const el = $('#code-integrity'); if (!el) return;
+  if (me.role !== 'admin') { el.innerHTML = '<h3>Code integrity</h3><p class="muted">Shown to admins.</p>'; return; }
+  const s = await api('GET', '/api/integrity'); const l = s.last || {};
+  const pillFor = { verified: '<span class="pill ok">Verified</span>', unsigned: '<span class="pill warn">Not verifiable</span>', tampered: '<span class="pill bad">Tampering detected</span>', unknown: '<span class="pill">Not checked yet</span>' };
+  el.innerHTML = `<h3>Code integrity</h3>
+    <div class="kv"><span class="muted">State</span><span>${pillFor[s.state] || esc(s.state)}${s.alertMode ? ' <b class="bad">Read-only alert mode</b>' : ''}</span>
+      <span class="muted">Release</span><span>${esc(l.version || 'none')}${l.signer ? ` <span class="muted small">signed by GT Edge release key ${esc(l.signer)}</span>` : ''}</span>
+      <span class="muted">Files checked</span><span>${esc(l.files || 0)}</span>
+      <span class="muted">Last check</span><span>${esc(when(s.checkedAt) || 'never')} <span class="muted small">every ${esc(Math.round(s.intervalSeconds / 60))} min; on failure: ${s.mode === 'readonly' ? 'start read-only' : 'refuse to start'}</span></span>
+      ${l.reason ? `<span class="muted">Why</span><span>${esc(l.reason)}</span>` : ''}</div>
+    ${(l.changed || []).length || (l.missing || []).length || (l.added || []).length ? `<details open><summary>Files</summary><pre>${esc([...(l.changed || []).map((f) => 'changed  ' + f), ...(l.missing || []).map((f) => 'missing  ' + f), ...(l.added || []).map((f) => 'added    ' + f)].join('\n'))}</pre></details>` : ''}
+    <p class="muted small">Every release lists the SHA-256 of each code file and is signed with the GT Edge release key, whose private key is never on a server. A change is logged in the audit trail and reported to Desktop apps so they stop sending. This makes tampering much harder and always visible, but someone with root access to this machine could still change the checker itself.</p>
+    <p><button class="btn" type="button" data-act="recheck">Check now</button></p>`;
+  el.querySelector('[data-act=recheck]').onclick = (e) => busy(e.target, async () => { try { await api('POST', '/api/integrity/check'); await codeIntegrity(); } catch (err) { alert(err.message); } });
+}
+async function integrityBanner() {
+  let s = null; try { s = await (await fetch('/v1/info')).json(); } catch (_) { return; }
+  const b = $('#integrity-banner'); if (!b || !s || !s.integrity) return;
+  const st = s.integrity.state;
+  b.classList.toggle('hidden', st !== 'tampered');
+  if (st === 'tampered') b.innerHTML = '<b>Tampering detected.</b> This server failed its code integrity check and is in read-only alert mode. Desktop apps were told to stop sending. <a href="#" data-goto-integ>See details</a>';
+  const a = b.querySelector('[data-goto-integ]'); if (a) a.onclick = (e) => { e.preventDefault(); show('integrity'); };
+}
+
 async function keys() {
+  try { profList = (await api('GET', '/api/profiles')).profiles.filter((p) => !p.archived_at); } catch (_) { profList = []; }
   renderDesktopConnect($('#desktop-connect')).catch(() => {});
   const r = await api('GET', '/api/keys');
   $('#keys-table tbody').innerHTML = r.keys.map((k) => `<tr><td><b>${esc(k.name)}</b>${k.note ? `<div class="muted small">${esc(k.note)}</div>` : ''}</td><td><code>${esc(k.prefix)}…</code></td><td>${esc(k.device_name || k.hostname || k.device_id || 'not used yet')}</td><td>${esc(when(k.created_at))}</td><td>${esc(ago(k.last_used_at))}${k.last_ip ? `<div class="muted small">${esc(k.last_ip)}</div>` : ''}</td>
+    <td data-label="Profile">${k.revoked_at ? esc(k.profile_name || '') : `<select data-prof="${k.id}" aria-label="Endpoint profile for ${esc(k.name)}">${profOpts(k.profile_id)}</select>${k.profile_id ? `<div class="muted small">${k.profile_version_seen === k.profile_version ? 'up to date (v' + k.profile_version + ')' : k.profile_version_seen ? 'has v' + k.profile_version_seen + ', latest v' + k.profile_version : 'waiting for first sync'}</div>` : ''}`}</td>
     <td>${k.revoked_at ? `<span class="pill bad">revoked</span><div class="muted small">${esc(when(k.revoked_at))}</div>` : '<span class="pill ok">active</span>'}</td>
-    <td>${k.revoked_at ? '' : `<button class="btn small" data-act="rename" data-id="${k.id}" data-name="${esc(k.name)}">Rename</button> <button class="btn small" data-act="rotate" data-id="${k.id}">Rotate</button> <button class="btn small danger" data-act="revoke" data-id="${k.id}">Revoke</button>`}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No keys yet.</td></tr>';
+    <td>${k.revoked_at ? '' : `<button class="btn small" data-act="rename" data-id="${k.id}" data-name="${esc(k.name)}">Rename</button> <button class="btn small" data-act="rotate" data-id="${k.id}">Rotate</button> <button class="btn small danger" data-act="revoke" data-id="${k.id}">Revoke</button>`}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No keys yet.</td></tr>';
   $$('#keys-table [data-act]').forEach((b) => b.addEventListener('click', () => keyAction(b.dataset.act, b.dataset.id, b.dataset.name)));
+  $$('#keys-table [data-prof]').forEach((s) => s.addEventListener('change', async () => { try { await api('PUT', `/api/keys/${s.dataset.prof}/profile`, { profileId: s.value || null }); keys(); } catch (err) { alert(err.message); } }));
 }
+let profList = [];
+const profOpts = (sel) => '<option value="">No profile</option>' + profList.map((p) => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)} (v${p.version})</option>`).join('');
 function showKey(k, verb) {
   const el = $('#key-shown'); el.classList.remove('hidden');
   el.innerHTML = `<h3>${esc(verb)} "${esc(k.name)}"</h3><p>Copy this key now. It is shown only once; the server keeps just a fingerprint of it.</p>
@@ -318,22 +428,22 @@ async function renderEncryption(el) {
 
 // ---- log forwarding to SIEM / log-collection tools ----
 const FWD_HELP = {
-  splunk: 'Splunk HTTP Event Collector. Address of the collector (for example https://splunk.example.com:8088 or https://http-inputs-yourstack.splunkcloud.com) and a HEC token. Events arrive with sourcetype gtlog:<record type>.',
-  datadog: 'Datadog Logs. Pick your Datadog site and paste an API key (Organization settings, API keys). Logs arrive with source gt-log-server.',
+  splunk: 'Splunk HTTP Event Collector. Address of the collector (for example https://splunk.example.com:8088 or https://http-inputs-yourstack.splunkcloud.com) and a HEC token. Events arrive with sourcetype gtedge_em:<record type>.',
+  datadog: 'Datadog Logs. Pick your Datadog site and paste an API key (Organization settings, API keys). Logs arrive with source gt-edge-endpoint-manager.',
   sumo: 'Sumo Logic hosted collector, HTTP Logs and Metrics source. Paste the source address; it contains its own token, so it is stored like a password.',
   qradar: 'IBM QRadar: syslog over TLS with LEEF 2.0. Add a log source with the TLS Syslog protocol on QRadar (port 6514 by default) and enter its host and port here.',
   elastic: 'Elasticsearch or Elastic Cloud: the Elasticsearch address and an API key with permission to write to the index or data stream. Documents are ECS-shaped; the record id is the document id, so repeats are not duplicated.',
   syslog: 'Any syslog receiver that accepts RFC 5424 over TLS (RFC 5425), such as rsyslog, syslog-ng, Graylog or a SIEM collector. The message is the record as JSON.',
-  webhook: 'Any HTTPS endpoint. Each request is a JSON batch with an Idempotency-Key header; with a signing secret the request carries X-GTLog-Signature: sha256=HMAC(secret, timestamp + "." + body).',
+  webhook: 'Any HTTPS endpoint. Each request is a JSON batch with an Idempotency-Key header; with a signing secret the request carries X-GTEdge-EM-Signature: sha256=HMAC(secret, timestamp + "." + body).',
 };
 const FWD_FIELDS = {
-  splunk: [['url', 'HEC address', 'https://splunk.example.com:8088'], ['token', 'HEC token', '', 'secret'], ['index', 'Index (optional)', 'main'], ['sourcetypePrefix', 'Sourcetype prefix', 'gtlog']],
-  datadog: [['site', 'Datadog site', '', 'site'], ['url', 'Intake address (custom site only)', 'https://http-intake.logs.example.com/api/v2/logs'], ['apiKey', 'API key', '', 'secret'], ['service', 'Service name', 'gt-log-server'], ['tags', 'Extra tags (optional)', 'env:prod,team:security']],
-  sumo: [['url', 'HTTP source address', 'https://endpoint1.collection.sumologic.com/receiver/v1/http/...', 'secret'], ['sourceCategory', 'Source category', 'gtlog/server']],
+  splunk: [['url', 'HEC address', 'https://splunk.example.com:8088'], ['token', 'HEC token', '', 'secret'], ['index', 'Index (optional)', 'main'], ['sourcetypePrefix', 'Sourcetype prefix', 'gtedge_em']],
+  datadog: [['site', 'Datadog site', '', 'site'], ['url', 'Intake address (custom site only)', 'https://http-intake.logs.example.com/api/v2/logs'], ['apiKey', 'API key', '', 'secret'], ['service', 'Service name', 'gt-edge-endpoint-manager'], ['tags', 'Extra tags (optional)', 'env:prod,team:security']],
+  sumo: [['url', 'HTTP source address', 'https://endpoint1.collection.sumologic.com/receiver/v1/http/...', 'secret'], ['sourceCategory', 'Source category', 'gtedge-em/server']],
   qradar: [['host', 'QRadar host', 'qradar.example.com'], ['port', 'TLS port', '6514', 'number'], ['framing', 'Framing', '', 'framing']],
-  elastic: [['url', 'Elasticsearch address', 'https://my-deployment.es.us-east-1.aws.elastic.cloud'], ['apiKey', 'API key (encoded)', '', 'secret'], ['index', 'Index or data stream', 'logs-gtlog-default']],
+  elastic: [['url', 'Elasticsearch address', 'https://my-deployment.es.us-east-1.aws.elastic.cloud'], ['apiKey', 'API key (encoded)', '', 'secret'], ['index', 'Index or data stream', 'logs-gtedge_em-default']],
   syslog: [['host', 'Syslog host', 'syslog.example.com'], ['port', 'TLS port', '6514', 'number'], ['framing', 'Framing', '', 'framing'], ['facility', 'Facility', '', 'facility']],
-  webhook: [['url', 'Webhook address', 'https://hooks.example.com/gt-log'], ['authorization', 'Authorization header (optional)', 'Bearer ...', 'secret'], ['signingSecret', 'Signing secret (optional)', '', 'secret']],
+  webhook: [['url', 'Webhook address', 'https://hooks.example.com/gt-edge-em'], ['authorization', 'Authorization header (optional)', 'Bearer ...', 'secret'], ['signingSecret', 'Signing secret (optional)', '', 'secret']],
 };
 let fwdSelected = null;
 function fwdState(d) {
@@ -508,6 +618,7 @@ const fpGroup = (hex) => (hex ? hex.toUpperCase().match(/.{2}/g).join(':') : '')
 function downloadText(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
 async function renderDesktopConnect(el, { inWizard = false } = {}) {
   const d = await api('GET', '/api/desktop-configs');
+  if (!profList.length) { try { profList = (await api('GET', '/api/profiles')).profiles.filter((p) => !p.archived_at); } catch (_) {} }
   const t = d.tls;
   const cert = t ? `<div class="kv"><span class="muted">Certificate SHA-256</span><code>${esc(fpGroup(t.sha256))}</code><span class="muted">Subject</span><span>${esc(t.subject)}</span><span class="muted">Valid until</span><span>${esc(when(t.expires))}</span></div>
       <p><button class="btn small" type="button" data-act="copyfp">Copy fingerprint</button> <span class="muted small">Desktop shows the same value when it connects. They must match.</span></p>`
@@ -518,6 +629,7 @@ async function renderDesktopConnect(el, { inWizard = false } = {}) {
     <form class="form-grid" data-form="cfg">
       <label class="field">Who or which computer is it for<input name="label" required placeholder="Tom's MacBook"></label>
       <label class="field">Passphrase (leave empty to generate a strong one)<input name="passphrase" type="password" autocomplete="new-password" minlength="12" placeholder="at least 12 characters"></label>
+      <label class="field">Endpoint profile<select name="profileId">${profOpts('')}</select></label>
       <label class="field">Valid for<select name="days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></label>
       <div class="field" role="group" aria-label="What to send">What to send<span class="checks"><label class="check"><input type="checkbox" name="conversations" checked> conversations</label><label class="check"><input type="checkbox" name="systemEvents" checked> system events</label><label class="check"><input type="checkbox" name="accessLogs" checked> access logs</label><label class="check"><input type="checkbox" name="modelChanges" checked> model changes</label></span></div>
     </form>
@@ -526,7 +638,7 @@ async function renderDesktopConnect(el, { inWizard = false } = {}) {
     ${d.configs.length ? `<table><thead><tr><th>For</th><th>Created</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>${d.configs.slice(0, 20).map((c) => `<tr><td>${esc(c.label)}</td><td>${esc(when(c.created_at))}</td><td>${esc(when(c.expires_at))}</td><td>${c.state === 'used' ? pill(true, 'connected', '') : `<span class="pill ${c.state === 'waiting' ? '' : 'bad'}">${esc(states[c.state])}</span>`}</td><td>${c.state === 'waiting' ? `<button class="btn small danger" data-revoke="${esc(c.id)}">Revoke</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
     <h4>Server certificate</h4>${cert}
     <details${inWizard ? '' : ''}><summary>Or connect by hand</summary>
-      <p class="muted">In GT Edge Desktop, open Observability, GT Log Server and paste the address, an API key and (for this server's own certificate) the fingerprint above.</p>
+      <p class="muted">In GT Edge Desktop, open Observability, Endpoint Manager and paste the address, an API key and (for this server's own certificate) the fingerprint above.</p>
       <code class="big">${esc(d.ingestUrl)}</code>
       <form class="filters" data-form="key" style="margin-top:10px"><input name="name" placeholder="Who or which computer is this key for?" required><button class="btn" type="submit">Create API key</button></form><div data-key></div>
     </details>`;
@@ -535,12 +647,12 @@ async function renderDesktopConnect(el, { inWizard = false } = {}) {
   el.querySelector('[data-act=mkcfg]').addEventListener('click', (e) => busy(e.target, async () => {
     if (!f.label.value.trim()) { say(el, 'Enter who or which computer the config is for.', true); return; }
     try {
-      const r = await api('POST', '/api/desktop-configs', { label: f.label.value, passphrase: f.passphrase.value || undefined, days: Number(f.days.value), telemetry: { conversations: f.conversations.checked, systemEvents: f.systemEvents.checked, accessLogs: f.accessLogs.checked, modelChanges: f.modelChanges.checked } });
+      const r = await api('POST', '/api/desktop-configs', { label: f.label.value, passphrase: f.passphrase.value || undefined, days: Number(f.days.value), profileId: f.profileId.value || undefined, telemetry: { conversations: f.conversations.checked, systemEvents: f.systemEvents.checked, accessLogs: f.accessLogs.checked, modelChanges: f.modelChanges.checked } });
       downloadText(r.fileName, r.file);
       const box = el.querySelector('[data-cfg-shown]'); box.classList.remove('hidden');
       box.innerHTML = `<p><b>${esc(r.fileName)}</b> was downloaded. Send it to the person, then tell them the passphrase separately (by phone or in person, not in the same email).</p>
         ${r.passphrase ? `<p>Passphrase (shown once):</p><code class="big">${esc(r.passphrase)}</code> <button class="btn small" type="button" data-act="copypw">Copy passphrase</button>` : '<p>Passphrase: the one you typed.</p>'}
-        <p class="muted small">In Desktop: Observability, GT Log Server, Import config. It works once, until ${esc(when(r.expires))}. Signed by key ${esc(r.signerKeyId.slice(0, 16))}.</p>
+        <p class="muted small">In Desktop: Observability, Endpoint Manager, Import config. It works once, until ${esc(when(r.expires))}. Signed by key ${esc(r.signerKeyId.slice(0, 16))}.</p>
         <p><button class="btn small" type="button" data-act="again">Download again</button></p>`;
       const pw = box.querySelector('[data-act=copypw]'); if (pw) pw.addEventListener('click', () => navigator.clipboard.writeText(r.passphrase));
       box.querySelector('[data-act=again]').addEventListener('click', () => downloadText(r.fileName, r.file));
@@ -564,7 +676,7 @@ async function renderDeployment(el, { inWizard } = {}) {
         <span class="muted">Locked</span><span>${esc(when(d.lockedAt))} by ${esc(d.lockedBy || '')}</span>
         <span class="muted">Server ID</span><span><code>${esc(d.serverId || '')}</code></span>
       </div>
-      <p class="muted">This setting is permanent. It cannot be changed in the console, the API or the database, and there is no reset. To run in another country, install a new GT Log Server with a fresh database.</p>
+      <p class="muted">This setting is permanent. It cannot be changed in the console, the API or the database, and there is no reset. To run in another country, install a new GT Edge Endpoint Manager with a fresh database.</p>
       <p class="muted small">Backups from this server carry a signed watermark and restore only into a server locked to ${esc(d.countryName)}. GT Edge Desktop config files carry this country and data mode.</p>`;
     return;
   }
@@ -576,7 +688,7 @@ async function renderDeployment(el, { inWizard } = {}) {
     ? `Suggested from the server's public IP address <code>${esc(sg.ip || '')}</code>: <b>${esc(sg.countryName || sg.country)}</b> <span class="muted small">(${esc(sg.countrySource || '')}; address from ${esc(sg.ipSource || '')})</span>`
     : `<span class="muted">${esc(sg.note || 'No suggestion. Please pick the country.')}</span>`;
   el.innerHTML = `<h3>Deployment country</h3>
-    <p class="muted">Tell GT Log Server where it is deployed. It is then locked to that country and its GT Edge Desktop data mode, and bound to this host. Desktop config files and backups carry the lock.</p>
+    <p class="muted">Tell GT Edge Endpoint Manager where it is deployed. It is then locked to that country and its GT Edge Desktop data mode, and bound to this host. Desktop config files and backups carry the lock.</p>
     <div class="dep-step" data-step="1">
       <h4>1. Server is located in</h4>
       <p>${sgText}</p>
@@ -596,7 +708,7 @@ async function renderDeployment(el, { inWizard } = {}) {
     <dialog class="dep-dialog" aria-labelledby="dep-dlg-title">
       <form method="dialog">
         <h3 id="dep-dlg-title">Lock this server forever?</h3>
-        <p>GT Log Server will be locked to <b data-k="dname"></b> (<span data-k="dmode"></span>) and bound to this host. This can never be undone.</p>
+        <p>GT Edge Endpoint Manager will be locked to <b data-k="dname"></b> (<span data-k="dmode"></span>) and bound to this host. This can never be undone.</p>
         <label class="field"><span>Type <b data-k="dname2"></b> to confirm</span><input name="confirm" autocomplete="off" spellcheck="false"></label>
         <p class="err" data-k="derr"></p>
         <div class="row-end"><button class="btn" value="cancel" type="submit">Cancel</button> <button class="btn primary danger-fill" type="button" data-act="lock-final" disabled>Lock forever</button></div>

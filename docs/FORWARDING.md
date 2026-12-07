@@ -1,16 +1,16 @@
 # Log forwarding to SIEM and log-collection tools (0.6.0)
 
-GT Log Server can pass the audit trail on to the security tools an organisation already runs. Everything is configured in the web console under **Settings, Log forwarding (SIEM)**: one tile per destination, a **Test** button for each, and no code, SQL, command line or configuration file.
+GT Edge Endpoint Manager can pass the audit trail on to the security tools an organisation already runs. Everything is configured in the web console under **Settings, Log forwarding (SIEM)**: one tile per destination, a **Test** button for each, and no code, SQL, command line or configuration file.
 
 | Destination | Transport | Authentication | Format |
 |---|---|---|---|
-| Splunk (Enterprise or Cloud) | HTTP Event Collector, `POST /services/collector/event` over HTTPS | `Authorization: Splunk <HEC token>` | HEC JSON events, `sourcetype` `gtlog:<record type>`, `source` `gt-log-server`, optional index |
-| Datadog | Logs intake v2, `https://http-intake.logs.<site>/api/v2/logs` (US1, US3, US5, EU, AP1, AP2, US1-FED, or a custom intake address) | `DD-API-KEY` | JSON array; `ddsource` `gt-log-server`, `service`, `ddtags` (`category:`, `type:` and your own tags), `status` from the log level |
-| Sumo Logic | Hosted collector HTTP Logs source over HTTPS | the source address (it contains the token, so it is stored as a secret) | one JSON event per line; `X-Sumo-Category` (default `gtlog/server`), `X-Sumo-Name`, `X-Sumo-Host` |
-| IBM QRadar | Syslog over TLS (QRadar "TLS Syslog" protocol, port 6514 by default) | server certificate verification | RFC 5424 header with a LEEF 2.0 payload (`LEEF:2.0|GT Edge AI|GT Log Server|<version>|<category>.<kind>|x09|...`), one message per line by default |
-| Elastic (Elasticsearch, Elastic Cloud) | `_bulk` over HTTPS | `Authorization: ApiKey <encoded key>` | ECS-shaped documents, `create` into an index or data stream (default `logs-gtlog-default`), document `_id` = record id |
-| Syslog | RFC 5424 over TLS (RFC 5425), octet-counting framing by default | server certificate verification | RFC 5424, structured data `[gtlog@32473 id seq category device]`, message = the event as JSON |
-| Webhook | HTTPS `POST` | optional `Authorization` header; optional signing secret | `{source, product, serverVersion, batchId, sentAt, count, events: [...]}`; `Idempotency-Key` and `X-GTLog-Batch-Id` = batch id; `X-GTLog-Signature: sha256=<HMAC-SHA256(secret, X-GTLog-Timestamp + "." + body)>` |
+| Splunk (Enterprise or Cloud) | HTTP Event Collector, `POST /services/collector/event` over HTTPS | `Authorization: Splunk <HEC token>` | HEC JSON events, `sourcetype` `gtedge_em:<record type>`, `source` `gt-edge-endpoint-manager`, optional index |
+| Datadog | Logs intake v2, `https://http-intake.logs.<site>/api/v2/logs` (US1, US3, US5, EU, AP1, AP2, US1-FED, or a custom intake address) | `DD-API-KEY` | JSON array; `ddsource` `gt-edge-endpoint-manager`, `service`, `ddtags` (`category:`, `type:` and your own tags), `status` from the log level |
+| Sumo Logic | Hosted collector HTTP Logs source over HTTPS | the source address (it contains the token, so it is stored as a secret) | one JSON event per line; `X-Sumo-Category` (default `gtedge-em/server`), `X-Sumo-Name`, `X-Sumo-Host` |
+| IBM QRadar | Syslog over TLS (QRadar "TLS Syslog" protocol, port 6514 by default) | server certificate verification | RFC 5424 header with a LEEF 2.0 payload (`LEEF:2.0|GT Edge AI|GT Edge Endpoint Manager|<version>|<category>.<kind>|x09|...`), one message per line by default |
+| Elastic (Elasticsearch, Elastic Cloud) | `_bulk` over HTTPS | `Authorization: ApiKey <encoded key>` | ECS-shaped documents, `create` into an index or data stream (default `logs-gtedge_em-default`), document `_id` = record id |
+| Syslog | RFC 5424 over TLS (RFC 5425), octet-counting framing by default | server certificate verification | RFC 5424, structured data `[gtedgeem@32473 id seq category device]`, message = the event as JSON |
+| Webhook | HTTPS `POST` | optional `Authorization` header; optional signing secret | `{source, product, serverVersion, batchId, sentAt, count, events: [...]}`; `Idempotency-Key` and `X-GTEdge-EM-Batch-Id` = batch id; `X-GTEdge-EM-Signature: sha256=<HMAC-SHA256(secret, X-GTEdge-EM-Timestamp + "." + body)>` |
 
 The transports, authentication headers and formats are the same as those of the GT Edge Desktop forwarders (Desktop 4.3.42 and later), so existing SIEM inputs and parsing rules for Desktop can be reused; the server adds the audit-trail fields described below.
 
@@ -36,10 +36,10 @@ Every event carries the stored record unchanged, plus its position in the tamper
   "message": "llama3.2:3b (Meta) · 83 tokens", "value": null, "actor": "ana@example.com", "model": "llama3.2:3b", "provider": "Meta",
   "conversationId": "conv-100", "data": { "model": { "id": "llama3.2:3b", "engine": "ollama" }, "promptTokens": 52, "completionTokens": 31,
   "promptSha256": "…", "responseSha256": "…", "contentHidden": true }, "hash": "…", "prevHash": "…",
-  "source": "gt-log-server", "product": "GT Log Server", "serverVersion": "0.6.0" }
+  "source": "gt-edge-endpoint-manager", "product": "GT Edge Endpoint Manager", "serverVersion": "0.6.0" }
 ```
 
-`id` is unique and stable: use it to remove duplicates (Elastic does this automatically through the document id). `seq`, `hash` and `prevHash` let an auditor match a forwarded event to the record in GT Log Server and to an export or integrity check.
+`id` is unique and stable: use it to remove duplicates (Elastic does this automatically through the document id). `seq`, `hash` and `prevHash` let an auditor match a forwarded event to the record in GT Edge Endpoint Manager and to an export or integrity check.
 
 ## Conversation text
 
@@ -52,7 +52,7 @@ Prompts and responses are **not sent** unless an administrator turns on "Also se
 - A failed batch is retried with exponential backoff: 5 seconds, doubling up to 15 minutes, with jitter. **Send now** retries immediately.
 - The backlog (records waiting for the destination), the last delivery, the last error and the next attempt are shown on each tile and in the destination's panel.
 - Batches hold up to 500 records and about 900 KB.
-- Local retention does not remove records that an enabled destination has not received yet. When a destination cannot be repaired, **Skip waiting records** moves its position to the newest record; the skipped records stay in GT Log Server and the skip is written to the audit log.
+- Local retention does not remove records that an enabled destination has not received yet. When a destination cannot be repaired, **Skip waiting records** moves its position to the newest record; the skipped records stay in GT Edge Endpoint Manager and the skip is written to the audit log.
 - When a destination is turned on, it starts with new records, or with all records stored on this server if you choose so. Archived records (in object storage) are not re-sent.
 
 ## Security
@@ -72,4 +72,4 @@ Prompts and responses are **not sent** unless an administrator turns on "Also se
 - **IBM QRadar:** Admin, Log Sources, add a log source of type "Universal LEEF" with protocol "TLS Syslog" (listen port 6514), then enter the QRadar host and port. QRadar's certificate must be trusted: add its CA under Advanced if it is self-signed.
 - **Elastic:** create an API key with `create_doc` (and `auto_configure` for a new data stream) on the index or data stream; paste the encoded key.
 - **Syslog:** point to a receiver with TLS enabled (for example rsyslog `imtcp` with `StreamDriver.Mode="1"`, syslog-ng `network(transport("tls"))`). Choose octet counting (RFC 5425) or one message per line to match the receiver.
-- **Webhook:** any HTTPS endpoint. Verify `X-GTLog-Signature` with the signing secret and use `Idempotency-Key` to discard repeats.
+- **Webhook:** any HTTPS endpoint. Verify `X-GTEdge-EM-Signature` with the signing secret and use `Idempotency-Key` to discard repeats.

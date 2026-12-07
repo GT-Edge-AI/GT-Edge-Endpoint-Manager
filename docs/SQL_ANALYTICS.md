@@ -1,6 +1,6 @@
 # Streaming to object storage and optional SQL analytics
 
-GT Log Server streams every record it stores (admin audit entries, conversations, events
+GT Edge Endpoint Manager streams every record it stores (admin audit entries, conversations, events
 including API calls, logs, metrics and system information) to the object storage it is connected to, in near real time,
 as an **Apache Iceberg** table of **Parquet** files. Local storage can then be kept short (a number of days, weeks or
 months) without losing anything: older records stay searchable, filterable and exportable in the web console exactly as

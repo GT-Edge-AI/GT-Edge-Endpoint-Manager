@@ -71,6 +71,10 @@ function loadConfig(rawEnv = process.env) {
     acceptLogs: bool(env.OBS_ACCEPT_LOGS, true),
     // 0.6.4: Deployment country suggestion and host binding
     serverPublicIp: env.OBS_SERVER_PUBLIC_IP || '',
+    // 0.6.5: code integrity (src/integrity.js)
+    tamperMode: /^readonly$/i.test(env.OBS_TAMPER_MODE || '') ? 'readonly' : 'refuse',
+    requireSignedRelease: bool(env.OBS_REQUIRE_SIGNED_RELEASE, false),
+    integrityIntervalSeconds: Number(env.OBS_INTEGRITY_INTERVAL_SECONDS || 300),
     geoipOnline: bool(env.OBS_GEOIP_ONLINE, true),
     hostIdFiles: (env.OBS_HOST_ID_FILES || '/host/product_uuid,/host/machine-id,/sys/class/dmi/id/product_uuid,/etc/machine-id').split(',').map((x) => x.trim()).filter(Boolean),
     // Forwarding to SIEM / log-collection tools (configured in the web console). OBS_FORWARDING=false switches the feature off

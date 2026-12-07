@@ -1,4 +1,4 @@
-# GT Edge Desktop: opt-in sender to GT Log Server (specification)
+# GT Edge Desktop: opt-in sender to GT Edge Endpoint Manager (specification)
 
 Audience: the GT Edge Desktop team. Implemented in GT Edge Desktop 4.3.43 (`src/lib/obs-sender.js`). The reference client in this repository is `client/gtedge-obs-client.js` (no dependencies, Node 18 or later, Electron main process). Wire format: [PROTOCOL.md](PROTOCOL.md).
 
@@ -11,15 +11,15 @@ Audience: the GT Edge Desktop team. Implemented in GT Edge Desktop 4.3.43 (`src/
 5. **Conversation text is sent only when the user selects "Conversations"**, which is unselected by default even after the master switch is on.
 6. **Never sent:** files and document contents, API keys, license key values, passwords. Items are scrubbed in the client before queueing; the server redacts again.
 
-## Product name (server 0.5.0, Desktop 4.3.46)
+## Product name (server 0.6.5)
 
-The server is called **GT Log Server** from 0.5.0 (formerly GT Edge Observability and Audit Server). Desktop 4.3.46 shows that name for the settings section and messages. Nothing on the wire changed: the endpoints (`/v1/ping`, `/v1/ingest`, `/v1/info`), the request and response fields, the `gtobs_` API key prefix and the `Authorization: Bearer` / `X-API-Key` headers are the same, so Desktop 4.3.43 to 4.3.45 keep working with the renamed server and 4.3.46 works with older servers. `GET /v1/ping` now returns `"product": "GT Log Server"` and `"productId": "gt-log-server"`; the client must not compare the product text.
+The server is called **GT Edge Endpoint Manager** from 0.6.5 (GT Log Server in 0.5.0 to 0.6.4, GT Edge Observability and Audit Server before). Nothing on the wire changed: the endpoints (`/v1/ping`, `/v1/ingest`, `/v1/info`), the request and response fields, the `gtobs_` API key prefix and the `Authorization: Bearer` / `X-API-Key` headers are the same. `GET /v1/ping` and `/v1/info` return `"product": "GT Edge Endpoint Manager"` and `"productId": "gt-edge-endpoint-manager"`; the client must not compare the product text. New in 0.6.5: `GET /v1/profile` (endpoint profiles, [ENDPOINT_PROFILES.md](ENDPOINT_PROFILES.md)) and `serverIntegrity` / `profileVersion` in every ingest answer ([TAMPER.md](TAMPER.md)).
 
-## Settings (Settings, GT Log Server)
+## Settings (Settings, GT Edge Endpoint Manager)
 
 | Control | Details |
 |---|---|
-| Send to a GT Log Server | Master switch, off by default. |
+| Send to a GT Edge Endpoint Manager | Master switch, off by default. |
 | Server address | `https://obs.example.com` or `https://10.0.0.5:8088`. Anything other than `https://` is rejected. |
 | API key | Begins with `gtobs_`. Stored in the operating system keychain (Electron `safeStorage`: macOS Keychain, Windows DPAPI, libsecret), never in a settings file, never returned to the page, never logged. |
 | Certificate fingerprint (advanced) | Optional SHA-256 pin for a server with a self-signed certificate. |

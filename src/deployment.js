@@ -18,6 +18,8 @@ const geoip = require('./geoip');
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const SPKI_ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
 const pubKey = (b64) => crypto.createPublicKey({ key: Buffer.concat([SPKI_ED25519, Buffer.from(b64, 'base64url')]), format: 'der', type: 'spki' });
+// Format constants inside signed bytes and the host ID salt (0.6.4). They are not product names: changing them would
+// invalidate every existing lock, watermark and host binding, including on migrated GT Log Server installations.
 const lockBytes = (o) => Buffer.from(JSON.stringify({ v: 1, type: 'gt-log-deployment-lock', serverId: o.server_id, country: o.country, mode: o.mode, hostId: o.host_id, hostIdSource: o.host_id_source, lockedBy: o.locked_by, lockedAt: new Date(o.locked_at).toISOString() }), 'utf8');
 const wmBytes = (w) => Buffer.from(JSON.stringify({ v: 1, type: 'gt-log-backup-watermark', serverId: w.serverId, country: w.country, mode: w.mode, hostId: w.hostId, createdAt: w.createdAt, backupId: w.backupId }), 'utf8');
 
@@ -94,10 +96,10 @@ function createDeployment({ cfg, db, store, signer }) {
   async function verifyHostOrThrow() {
     const row = await get(); if (!row) return { locked: false };
     const hc = await hostCheck(row);
-    if (!hc.signed) { const e = new Error('The deployment lock signature does not verify. The database was changed outside GT Log Server, so the server will not start.'); e.code = 'DEPLOYMENT_LOCK_INVALID'; throw e; }
+    if (!hc.signed) { const e = new Error('The deployment lock signature does not verify. The database was changed outside GT Edge Endpoint Manager, so the server will not start.'); e.code = 'DEPLOYMENT_LOCK_INVALID'; throw e; }
     if (!hc.matches) {
       await store.audit('deployment.host_mismatch', { subject: 'server', method: 'system', role: 'admin' }, { serverId: row.server_id, hostIdSource: row.host_id_source }, 'Refused to start: this server is bound to another host').catch(() => {});
-      const e = new Error(`This GT Log Server is bound to the host it was locked on (${row.country_name}, host ID from ${row.host_id_source}) and will not run on this host. A server cannot be moved; install a new one here and restore a backup into it after locking it to ${row.country_name}.`); e.code = 'DEPLOYMENT_HOST_MISMATCH'; throw e;
+      const e = new Error(`This GT Edge Endpoint Manager is bound to the host it was locked on (${row.country_name}, host ID from ${row.host_id_source}) and will not run on this host. A server cannot be moved; install a new one here and restore a backup into it after locking it to ${row.country_name}.`); e.code = 'DEPLOYMENT_HOST_MISMATCH'; throw e;
     }
     return { locked: true, country: row.country, mode: row.mode };
   }
@@ -108,7 +110,7 @@ function createDeployment({ cfg, db, store, signer }) {
     w.signature = crypto.sign(null, wmBytes(w), s.privateKey).toString('base64url');
     return w;
   }
-  // Restore policy. Returns { ok, reason, sameHost }. lockAs: { country, mode, confirm } from `gt-log restore --lock-country`
+  // Restore policy. Returns { ok, reason, sameHost }. lockAs: { country, mode, confirm } from `gt-edge-em restore --lock-country`
   // locks a fresh, unlocked target first (the restore needs an empty database, so the web console cannot be used before it).
   async function restoreCheck(manifest, lockAs, actor) {
     let row = await get(); const w = manifest && manifest.watermark;
@@ -119,7 +121,7 @@ function createDeployment({ cfg, db, store, signer }) {
     }
     if (!w) return row ? { ok: false, reason: `this backup has no country watermark (made before 0.6.4 or before the origin server was locked), and this server is locked to ${row.country_name}. Restore it into a fresh, unlocked server instead, then lock that server.` } : { ok: true, legacy: true };
     if (!verifyWatermark(w)) return { ok: false, reason: 'the backup watermark signature does not verify' };
-    if (!row) return { ok: false, reason: `this backup comes from a server locked to ${w.countryName || w.country}. Lock this server to ${w.countryName || w.country} first: gt-log restore <backup> --lock-country ${w.country} --confirm "${w.countryName || w.country}"` };
+    if (!row) return { ok: false, reason: `this backup comes from a server locked to ${w.countryName || w.country}. Lock this server to ${w.countryName || w.country} first: gt-edge-em restore <backup> --lock-country ${w.country} --confirm "${w.countryName || w.country}"` };
     if (row.country !== w.country) return { ok: false, reason: `this backup may be restored only to a server located in ${w.countryName || w.country}; this server is locked to ${row.country_name}` };
     return { ok: true, sameHost: row.host_id === w.hostId, keepTargetLock: true };
   }

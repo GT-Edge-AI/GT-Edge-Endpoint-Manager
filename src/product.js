@@ -1,8 +1,9 @@
 'use strict';
-// Product identity. Renamed from "GT Edge Observability and Audit Server" to "GT Log Server" in 0.5.0 (Tom, Dec 5 2026).
-// Former names are reported so that clients and auditors can match records, exports and backups made before the rename.
+// Product identity. GT Edge Endpoint Manager since 0.6.5 (Tom, Dec 7 2026): a clean rename, no compatibility names.
+// (Called GT Log Server in 0.5.0 to 0.6.4 and GT Edge Observability and Audit Server before that; an installation of
+// either is moved once by install-gt-edge-endpoint-manager.sh --migrate, docs/MIGRATION.md.)
 module.exports = {
-  PRODUCT: 'GT Log Server',
-  PRODUCT_ID: 'gt-log-server',
-  FORMER_NAMES: ['GT Edge Observability and Audit Server', 'GT Edge Observability Server'],
+  PRODUCT: 'GT Edge Endpoint Manager',
+  PRODUCT_ID: 'gt-edge-endpoint-manager',
+  SHORT: 'gt-edge-em',
 };

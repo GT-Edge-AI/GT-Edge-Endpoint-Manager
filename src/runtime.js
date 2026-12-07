@@ -74,7 +74,7 @@ function createRuntime({ cfg, db, cipher, store, env = {}, fetchImpl = fetch }) 
   const scrubber = (eff) => (m) => [eff.accessKeyId, eff.secretAccessKey].filter(Boolean).reduce((t, x) => t.split(x).join('[credential]'), String(m));
   async function probe(eff) {
     const s3 = createS3({ endpoint: eff.endpoint, region: eff.region, bucket: eff.bucket, prefix: eff.prefix, accessKeyId: eff.accessKeyId, secretAccessKey: eff.secretAccessKey, pathStyle: eff.pathStyle });
-    const key = `_connection-test/${crypto.randomUUID()}.txt`; const body = Buffer.from('GT Log Server connection test ' + new Date().toISOString());
+    const key = `_connection-test/${crypto.randomUUID()}.txt`; const body = Buffer.from('GT Edge Endpoint Manager connection test ' + new Date().toISOString());
     await s3.put(key, body); const got = await s3.get(key); if (!Buffer.from(got).equals(body)) throw new Error('the test object came back different');
     if (s3.del) await s3.del(key); else if (s3.delete) await s3.delete(key);
   }

@@ -1,0 +1,1644 @@
+{
+ "source": {
+  "desktopVersion": "4.3.65",
+  "models": "GT Edge Desktop src/lib/catalog.js",
+  "providers": "GT Edge Desktop src/data/providers.json (2026-12-06)",
+  "fedramp": "GT Edge Desktop src/data/fedramp-allow.json (2026-12-05): FedRAMP Authorized at Moderate or High, or any FedRAMP 20x authorization (20x Low or 20x Moderate). Classic Low, Ready and In Process listings are not included.",
+  "blocked": "GT Edge Desktop src/data/cn-model-providers.json (2026-12-06)"
+ },
+ "models": [
+  {
+   "id": "smollm2-360m",
+   "name": "SmolLM2 360M Instruct",
+   "official": "HuggingFaceTB/SmolLM2-360M-Instruct",
+   "ollama": "smollm2:360m-instruct-fp16",
+   "card": "https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct",
+   "ramGB": 2
+  },
+  {
+   "id": "llama3.2-1b",
+   "name": "Llama 3.2 1B Instruct",
+   "official": "meta-llama/Llama-3.2-1B-Instruct",
+   "ollama": "llama3.2:1b-instruct-fp16",
+   "card": "https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct",
+   "ramGB": 4
+  },
+  {
+   "id": "gemma2-2b",
+   "name": "Gemma 2 2B Instruct",
+   "official": "google/gemma-2-2b-it",
+   "ollama": "gemma2:2b-instruct-fp16",
+   "card": "https://huggingface.co/google/gemma-2-2b-it",
+   "ramGB": 12
+  },
+  {
+   "id": "llama3.2-3b",
+   "name": "Llama 3.2 3B Instruct",
+   "official": "meta-llama/Llama-3.2-3B-Instruct",
+   "ollama": "llama3.2:3b-instruct-fp16",
+   "card": "https://huggingface.co/meta-llama/Llama-3.2-3B-Instruct",
+   "ramGB": 8
+  },
+  {
+   "id": "phi3.5-mini",
+   "name": "Phi 3.5 Mini Instruct",
+   "official": "microsoft/Phi-3.5-mini-instruct",
+   "ollama": "phi3.5:3.8b-mini-instruct-fp16",
+   "card": "https://huggingface.co/microsoft/Phi-3.5-mini-instruct",
+   "ramGB": 9
+  },
+  {
+   "id": "mistral-7b",
+   "name": "Mistral 7B Instruct v0.3",
+   "official": "mistralai/Mistral-7B-Instruct-v0.3",
+   "ollama": "mistral:7b-instruct-v0.3-fp16",
+   "card": "https://huggingface.co/mistralai/Mistral-7B-Instruct-v0.3",
+   "ramGB": 16
+  },
+  {
+   "id": "granite3.3-8b",
+   "name": "Granite 3.3 8B Instruct",
+   "official": "ibm-granite/granite-3.3-8b-instruct",
+   "ollama": null,
+   "card": "https://huggingface.co/ibm-granite/granite-3.3-8b-instruct",
+   "ramGB": 18
+  },
+  {
+   "id": "granite-code-8b",
+   "name": "Granite 8B Code Instruct",
+   "official": "ibm-granite/granite-8b-code-instruct-4k",
+   "ollama": "granite-code:8b-instruct-fp16",
+   "card": "https://huggingface.co/ibm-granite/granite-8b-code-instruct-4k",
+   "ramGB": 18
+  },
+  {
+   "id": "llama3.1-8b",
+   "name": "Llama 3.1 8B Instruct",
+   "official": "meta-llama/Llama-3.1-8B-Instruct",
+   "ollama": "llama3.1:8b-instruct-fp16",
+   "card": "https://huggingface.co/meta-llama/Llama-3.1-8B-Instruct",
+   "ramGB": 18
+  }
+ ],
+ "providers": [
+  {
+   "id": "openai",
+   "name": "OpenAI",
+   "country": "United States",
+   "region": "us",
+   "website": "https://openai.com"
+  },
+  {
+   "id": "anthropic",
+   "name": "Anthropic",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.anthropic.com"
+  },
+  {
+   "id": "gemini",
+   "name": "Google Gemini",
+   "country": "United States",
+   "region": "us",
+   "website": "https://ai.google.dev"
+  },
+  {
+   "id": "xai",
+   "name": "xAI (Grok)",
+   "country": "United States",
+   "region": "us",
+   "website": "https://x.ai"
+  },
+  {
+   "id": "meta",
+   "name": "Meta (Llama API)",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.llama.com"
+  },
+  {
+   "id": "groq",
+   "name": "Groq",
+   "country": "United States",
+   "region": "us",
+   "website": "https://groq.com"
+  },
+  {
+   "id": "together",
+   "name": "Together AI",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.together.ai"
+  },
+  {
+   "id": "fireworks",
+   "name": "Fireworks AI",
+   "country": "United States",
+   "region": "us",
+   "website": "https://fireworks.ai"
+  },
+  {
+   "id": "deepinfra",
+   "name": "DeepInfra",
+   "country": "United States",
+   "region": "us",
+   "website": "https://deepinfra.com"
+  },
+  {
+   "id": "cerebras",
+   "name": "Cerebras",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.cerebras.ai"
+  },
+  {
+   "id": "sambanova",
+   "name": "SambaNova",
+   "country": "United States",
+   "region": "us",
+   "website": "https://sambanova.ai"
+  },
+  {
+   "id": "perplexity",
+   "name": "Perplexity",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.perplexity.ai"
+  },
+  {
+   "id": "nvidia",
+   "name": "NVIDIA NIM",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.nvidia.com/en-us/ai/"
+  },
+  {
+   "id": "bedrock",
+   "name": "AWS Bedrock",
+   "country": "United States",
+   "region": "us",
+   "website": "https://aws.amazon.com/bedrock/"
+  },
+  {
+   "id": "openrouter",
+   "name": "OpenRouter",
+   "country": "United States",
+   "region": "us",
+   "website": "https://openrouter.ai"
+  },
+  {
+   "id": "huggingface",
+   "name": "Hugging Face",
+   "country": "United States / France",
+   "region": "us",
+   "website": "https://huggingface.co"
+  },
+  {
+   "id": "hyperbolic",
+   "name": "Hyperbolic",
+   "country": "United States",
+   "region": "us",
+   "website": "https://hyperbolic.xyz"
+  },
+  {
+   "id": "lambda",
+   "name": "Lambda Inference",
+   "country": "United States",
+   "region": "us",
+   "website": "https://lambda.ai"
+  },
+  {
+   "id": "cohere",
+   "name": "Cohere",
+   "country": "Canada",
+   "region": "ca",
+   "website": "https://cohere.com"
+  },
+  {
+   "id": "mistral",
+   "name": "Mistral AI",
+   "country": "France",
+   "region": "eu",
+   "website": "https://mistral.ai"
+  },
+  {
+   "id": "scaleway",
+   "name": "Scaleway Generative APIs",
+   "country": "France",
+   "region": "eu",
+   "website": "https://www.scaleway.com/en/generative-apis/"
+  },
+  {
+   "id": "ovhcloud",
+   "name": "OVHcloud AI Endpoints",
+   "country": "France",
+   "region": "eu",
+   "website": "https://www.ovhcloud.com/en/public-cloud/ai-endpoints/"
+  },
+  {
+   "id": "nebius",
+   "name": "Nebius Token Factory",
+   "country": "Netherlands",
+   "region": "eu",
+   "website": "https://nebius.com/token-factory"
+  },
+  {
+   "id": "infomaniak",
+   "name": "Infomaniak AI Tools",
+   "country": "Switzerland",
+   "region": "eu",
+   "website": "https://www.infomaniak.com/en/hosting/ai-services"
+  },
+  {
+   "id": "ionos",
+   "name": "IONOS AI Model Hub",
+   "country": "Germany",
+   "region": "eu",
+   "website": "https://cloud.ionos.com/managed/ai-model-hub"
+  },
+  {
+   "id": "stackit",
+   "name": "STACKIT AI Model Serving",
+   "country": "Germany",
+   "region": "eu",
+   "website": "https://stackit.com/en/products/data-ai/stackit-ai-model-serving"
+  },
+  {
+   "id": "nscale",
+   "name": "Nscale",
+   "country": "United Kingdom",
+   "region": "eu",
+   "website": "https://www.nscale.com"
+  },
+  {
+   "id": "upstage",
+   "name": "Upstage (Solar)",
+   "country": "South Korea",
+   "region": "eastasia",
+   "website": "https://www.upstage.ai"
+  },
+  {
+   "id": "sealion",
+   "name": "SEA-LION (AI Singapore)",
+   "country": "Singapore",
+   "region": "sea",
+   "website": "https://sea-lion.ai"
+  },
+  {
+   "id": "sarvam",
+   "name": "Sarvam AI",
+   "country": "India",
+   "region": "india",
+   "website": "https://www.sarvam.ai"
+  },
+  {
+   "id": "ai21",
+   "name": "AI21 Labs",
+   "country": "Israel",
+   "region": "mena",
+   "website": "https://www.ai21.com"
+  },
+  {
+   "id": "maritaca",
+   "name": "Maritaca AI (Sabiá)",
+   "country": "Brazil",
+   "region": "latam",
+   "website": "https://www.maritaca.ai"
+  },
+  {
+   "id": "coreweave",
+   "name": "CoreWeave",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.coreweave.com"
+  },
+  {
+   "id": "crusoe",
+   "name": "Crusoe Cloud",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.crusoe.ai"
+  },
+  {
+   "id": "runpod",
+   "name": "RunPod",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.runpod.io"
+  },
+  {
+   "id": "vultr",
+   "name": "Vultr",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.vultr.com"
+  },
+  {
+   "id": "baseten",
+   "name": "Baseten",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.baseten.co"
+  },
+  {
+   "id": "modal",
+   "name": "Modal",
+   "country": "United States",
+   "region": "us",
+   "website": "https://modal.com"
+  },
+  {
+   "id": "replicate",
+   "name": "Replicate",
+   "country": "United States",
+   "region": "us",
+   "website": "https://replicate.com"
+  },
+  {
+   "id": "azure",
+   "name": "Microsoft Azure AI Foundry",
+   "country": "United States",
+   "region": "us",
+   "website": "https://azure.microsoft.com/en-us/products/ai-foundry"
+  },
+  {
+   "id": "vertex",
+   "name": "Google Cloud Vertex AI",
+   "country": "United States",
+   "region": "us",
+   "website": "https://cloud.google.com/vertex-ai"
+  },
+  {
+   "id": "oci",
+   "name": "Oracle Cloud (OCI Generative AI)",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.oracle.com/artificial-intelligence/generative-ai/"
+  },
+  {
+   "id": "denvr",
+   "name": "Denvr Dataworks",
+   "country": "Canada",
+   "region": "ca",
+   "website": "https://www.denvrdata.com"
+  },
+  {
+   "id": "genesiscloud",
+   "name": "Genesis Cloud",
+   "country": "Germany",
+   "region": "eu",
+   "website": "https://www.genesiscloud.com"
+  },
+  {
+   "id": "datacrunch",
+   "name": "DataCrunch (Verda)",
+   "country": "Finland",
+   "region": "eu",
+   "website": "https://datacrunch.io"
+  },
+  {
+   "id": "fluidstack",
+   "name": "Fluidstack",
+   "country": "United Kingdom",
+   "region": "eu",
+   "website": "https://www.fluidstack.io"
+  },
+  {
+   "id": "seeweb",
+   "name": "Seeweb",
+   "country": "Italy",
+   "region": "eu",
+   "website": "https://www.seeweb.it/en"
+  },
+  {
+   "id": "regolo",
+   "name": "regolo.ai",
+   "country": "Italy",
+   "region": "eu",
+   "website": "https://regolo.ai"
+  },
+  {
+   "id": "sakura",
+   "name": "SAKURA internet",
+   "country": "Japan",
+   "region": "eastasia",
+   "website": "https://www.sakura.ad.jp/en/"
+  },
+  {
+   "id": "naver",
+   "name": "NAVER Cloud (HyperCLOVA X)",
+   "country": "South Korea",
+   "region": "eastasia",
+   "website": "https://www.ncloud.com"
+  },
+  {
+   "id": "yotta",
+   "name": "Yotta Shakti Cloud",
+   "country": "India",
+   "region": "india",
+   "website": "https://shakticloud.ai"
+  },
+  {
+   "id": "e2e",
+   "name": "E2E Networks",
+   "country": "India",
+   "region": "india",
+   "website": "https://www.e2enetworks.com"
+  },
+  {
+   "id": "core42",
+   "name": "Core42 (G42)",
+   "country": "United Arab Emirates",
+   "region": "mena",
+   "website": "https://www.core42.ai"
+  },
+  {
+   "id": "humain",
+   "name": "HUMAIN",
+   "country": "Saudi Arabia",
+   "region": "mena",
+   "website": "https://www.humain.com"
+  },
+  {
+   "id": "cassava",
+   "name": "Cassava AI Factory",
+   "country": "United Kingdom / South Africa",
+   "region": "africa",
+   "website": "https://www.cassavatechnologies.com"
+  },
+  {
+   "id": "resetdata",
+   "name": "ResetData",
+   "country": "Australia",
+   "region": "oceania",
+   "website": "https://resetdata.com.au"
+  },
+  {
+   "id": "sharonai",
+   "name": "Sharon AI",
+   "country": "Australia",
+   "region": "oceania",
+   "website": "https://sharonai.com"
+  },
+  {
+   "id": "scxai",
+   "name": "SCX.ai",
+   "country": "Australia",
+   "region": "oceania",
+   "website": "https://scx.ai"
+  },
+  {
+   "id": "firmus",
+   "name": "Firmus (Project Southgate)",
+   "country": "Australia",
+   "region": "oceania",
+   "website": "https://firmus.co"
+  },
+  {
+   "id": "iren",
+   "name": "IREN",
+   "country": "Australia",
+   "region": "oceania",
+   "website": "https://iren.com"
+  },
+  {
+   "id": "catalyst",
+   "name": "Catalyst Cloud",
+   "country": "New Zealand",
+   "region": "oceania",
+   "website": "https://catalystcloud.nz"
+  },
+  {
+   "id": "asi",
+   "name": "ASI Cloud AI Inference",
+   "country": "New Zealand",
+   "region": "oceania",
+   "website": "https://asi.co.nz/cloud/self-service/ai-inference/"
+  },
+  {
+   "id": "warner",
+   "name": "Warner Telecom AI Compute",
+   "country": "New Zealand",
+   "region": "oceania",
+   "website": "https://www.warnertelecom.co.nz/compute/index.php"
+  },
+  {
+   "id": "sitehost",
+   "name": "SiteHost GPU Hosting",
+   "country": "New Zealand",
+   "region": "oceania",
+   "website": "https://sitehost.nz/hosting/gpu-hosting"
+  },
+  {
+   "id": "datacom",
+   "name": "Datacom Private AI / GPUaaS",
+   "country": "New Zealand",
+   "region": "oceania",
+   "website": "https://datacom.com/nz/en/solutions/cloud/hybrid-and-private/private-ai-platform"
+  },
+  {
+   "id": "servernah",
+   "name": "Servernah Cloud (Atlancis)",
+   "country": "Kenya",
+   "region": "africa",
+   "website": "https://www.servernah.ai"
+  },
+  {
+   "id": "fikra",
+   "name": "Fikra API",
+   "country": "Kenya",
+   "region": "africa",
+   "website": "https://fikraapi.co.ke"
+  },
+  {
+   "id": "msingiai",
+   "name": "MsingiAI",
+   "country": "Kenya",
+   "region": "africa",
+   "website": "https://www.msingiai.com"
+  },
+  {
+   "id": "stratoslab",
+   "name": "Stratos Lab",
+   "country": "South Africa",
+   "region": "africa",
+   "website": "https://stratoslab.co.za/"
+  },
+  {
+   "id": "altron",
+   "name": "Altron AI Factory",
+   "country": "South Africa",
+   "region": "africa",
+   "website": "https://ai.altron.com/"
+  },
+  {
+   "id": "lelapa",
+   "name": "Lelapa AI Vulavula",
+   "country": "South Africa",
+   "region": "africa",
+   "website": "https://lelapa.ai/pricing"
+  },
+  {
+   "id": "tscale",
+   "name": "Tscale",
+   "country": "Nigeria",
+   "region": "africa",
+   "website": "https://tscale.ai/"
+  },
+  {
+   "id": "kasicloud",
+   "name": "Kasi Cloud",
+   "country": "Nigeria",
+   "region": "africa",
+   "website": "https://kasicloud.com"
+  },
+  {
+   "id": "suburbancloud",
+   "name": "Suburban Cloud GPU Studio",
+   "country": "Nigeria",
+   "region": "africa",
+   "website": "https://suburbancloud.ng/products/gpu"
+  },
+  {
+   "id": "spitch",
+   "name": "Spitch",
+   "country": "Nigeria",
+   "region": "africa",
+   "website": "https://spitch.app"
+  },
+  {
+   "id": "intron",
+   "name": "Intron",
+   "country": "Nigeria",
+   "region": "africa",
+   "website": "https://www.intron.io"
+  },
+  {
+   "id": "stdigital",
+   "name": "ST Digital GPU Cloud Africa",
+   "country": "Côte d'Ivoire",
+   "region": "africa",
+   "website": "https://st.digital"
+  },
+  {
+   "id": "icosnet",
+   "name": "ICOSNET GPU as a Service",
+   "country": "Algeria",
+   "region": "mena",
+   "website": "https://icosnet.com.dz/gpu-as-a-service-algerie-icosnet/"
+  },
+  {
+   "id": "djezzy",
+   "name": "Djezzy GPU",
+   "country": "Algeria",
+   "region": "mena",
+   "website": "https://solutions.djezzy.dz/fr/solution-marketplace-detail/gpu"
+  },
+  {
+   "id": "dataxion",
+   "name": "DataXion Cloud GPU",
+   "country": "Tunisia",
+   "region": "mena",
+   "website": "https://dataxion.com/2026/06/02/cloud-gpu-tunisie-infrastructure-pour-lia-et-le-calcul-intensif/"
+  },
+  {
+   "id": "onecloud",
+   "name": "OneCloud",
+   "country": "Morocco",
+   "region": "mena",
+   "website": "https://onecloud.ma"
+  },
+  {
+   "id": "etisalategypt",
+   "name": "Etisalat Business Egypt GPU",
+   "country": "Egypt",
+   "region": "mena",
+   "website": "https://www.etisalat.eg"
+  },
+  {
+   "id": "dunebox",
+   "name": "Dunebox AI",
+   "country": "United Arab Emirates",
+   "region": "mena",
+   "website": "https://dunebox.ai/"
+  },
+  {
+   "id": "nxaara",
+   "name": "NXAARA AI Cloud",
+   "country": "United Arab Emirates",
+   "region": "mena",
+   "website": "https://www.nxaara.com/gpu-cloud"
+  },
+  {
+   "id": "du",
+   "name": "du National Hyper AI",
+   "country": "United Arab Emirates",
+   "region": "mena",
+   "website": "https://www.du.ae/tech/nationalhyperai"
+  },
+  {
+   "id": "telnyx",
+   "name": "Telnyx Inference",
+   "country": "United States",
+   "region": "us",
+   "website": "https://telnyx.com/resources/dubai-gpu-launch"
+  },
+  {
+   "id": "sccc",
+   "name": "SCCC by stc AI Cloud",
+   "country": "Saudi Arabia",
+   "region": "mena",
+   "website": "https://sccc.sa/en/capabilities/ai"
+  },
+  {
+   "id": "ooredoo",
+   "name": "Ooredoo NVIDIA Cloud",
+   "country": "Qatar",
+   "region": "mena",
+   "website": "https://www.ooredoo.qa/web/en/business/ict-solutions/nvidia/"
+  },
+  {
+   "id": "fanar",
+   "name": "Fanar API",
+   "country": "Qatar",
+   "region": "mena",
+   "website": "https://www.fanar.qa"
+  },
+  {
+   "id": "turktelekom",
+   "name": "Turk Telekom GPU Servers",
+   "country": "Türkiye",
+   "region": "mena",
+   "website": "https://kurumsal.turktelekom.com.tr/bilisim-teknolojileri/veri-merkezi-ve-bulut/sanallastirma-cozumleri/gpulu-sunucu-hizmetleri"
+  },
+  {
+   "id": "tatacomm",
+   "name": "Tata Communications AI Cloud",
+   "country": "India",
+   "region": "india",
+   "website": "https://www.tatacommunications.com/solutions/cloud/ai-cloud/"
+  },
+  {
+   "id": "nxtgen",
+   "name": "NxtGen SpeedCloud AI",
+   "country": "India",
+   "region": "india",
+   "website": "https://nxtgen.com"
+  },
+  {
+   "id": "sify",
+   "name": "Sify CloudInfinit AI",
+   "country": "India",
+   "region": "india",
+   "website": "https://www.sifytechnologies.com"
+  },
+  {
+   "id": "krutrim",
+   "name": "Krutrim Cloud",
+   "country": "India",
+   "region": "india",
+   "website": "https://cloud.olakrutrim.com"
+  },
+  {
+   "id": "ctrls",
+   "name": "CtrlS GPU Private Cloud",
+   "country": "India",
+   "region": "india",
+   "website": "https://www.ctrls.com"
+  },
+  {
+   "id": "cyfuture",
+   "name": "Cyfuture AI",
+   "country": "India",
+   "region": "india",
+   "website": "https://cyfuture.ai"
+  },
+  {
+   "id": "acecloud",
+   "name": "AceCloud",
+   "country": "India",
+   "region": "india",
+   "website": "https://acecloud.ai"
+  },
+  {
+   "id": "esds",
+   "name": "ESDS GPU Cloud",
+   "country": "India",
+   "region": "india",
+   "website": "https://www.esds.co.in"
+  },
+  {
+   "id": "neevcloud",
+   "name": "NeevCloud",
+   "country": "India",
+   "region": "india",
+   "website": "https://www.neevcloud.com"
+  },
+  {
+   "id": "ishan",
+   "name": "Ishan Technologies",
+   "country": "India",
+   "region": "india",
+   "website": "https://www.ishantechnologies.com"
+  },
+  {
+   "id": "pidatacenters",
+   "name": "Pi Datacenters",
+   "country": "India",
+   "region": "india",
+   "website": "https://www.pidatacenters.com"
+  },
+  {
+   "id": "lntvyoma",
+   "name": "L&T Vyoma",
+   "country": "India",
+   "region": "india",
+   "website": "https://www.lntvyoma.com"
+  },
+  {
+   "id": "jarvislabs",
+   "name": "Jarvislabs",
+   "country": "India",
+   "region": "india",
+   "website": "https://jarvislabs.ai"
+  },
+  {
+   "id": "bhashini",
+   "name": "Bhashini",
+   "country": "India",
+   "region": "india",
+   "website": "https://bhashini.gov.in"
+  },
+  {
+   "id": "ytlaicloud",
+   "name": "YTL AI Cloud",
+   "country": "Malaysia",
+   "region": "sea",
+   "website": "https://www.ytlaicloud.com"
+  },
+  {
+   "id": "siamai",
+   "name": "Siam AI Cloud",
+   "country": "Thailand",
+   "region": "sea",
+   "website": "https://siam.ai"
+  },
+  {
+   "id": "greennode",
+   "name": "GreenNode",
+   "country": "Vietnam",
+   "region": "sea",
+   "website": "https://greennode.ai"
+  },
+  {
+   "id": "fptai",
+   "name": "FPT AI Factory",
+   "country": "Vietnam",
+   "region": "sea",
+   "website": "https://fptcloud.com"
+  },
+  {
+   "id": "viettelidc",
+   "name": "Viettel IDC AI Cloud",
+   "country": "Vietnam",
+   "region": "sea",
+   "website": "https://viettelidc.com.vn"
+  },
+  {
+   "id": "lintasarta",
+   "name": "Lintasarta GPU Merdeka",
+   "country": "Indonesia",
+   "region": "sea",
+   "website": "https://www.lintasarta.net"
+  },
+  {
+   "id": "epldt",
+   "name": "ePLDT AI Cloud",
+   "country": "Philippines",
+   "region": "sea",
+   "website": "https://www.epldt.com"
+  },
+  {
+   "id": "datavaultpk",
+   "name": "Data Vault Pakistan",
+   "country": "Pakistan",
+   "region": "india",
+   "website": "https://datavault.com.pk/gpu-cloud/"
+  },
+  {
+   "id": "induscloud",
+   "name": "Indus Cloud",
+   "country": "Pakistan",
+   "region": "india",
+   "website": "https://indus-cloud.com"
+  },
+  {
+   "id": "qsor",
+   "name": "QSor",
+   "country": "Bangladesh",
+   "region": "india",
+   "website": "https://qsor.cloud/"
+  },
+  {
+   "id": "gmogpu",
+   "name": "GMO GPU Cloud",
+   "country": "Japan",
+   "region": "eastasia",
+   "website": "https://gpucloud.gmo"
+  },
+  {
+   "id": "highreso",
+   "name": "Highreso GPUSOROBAN",
+   "country": "Japan",
+   "region": "eastasia",
+   "website": "https://soroban.highreso.jp"
+  },
+  {
+   "id": "ubitus",
+   "name": "Ubitus",
+   "country": "Taiwan",
+   "region": "eastasia",
+   "website": "https://ubitus.net"
+  },
+  {
+   "id": "rutilea",
+   "name": "RUTILEA",
+   "country": "Japan",
+   "region": "eastasia",
+   "website": "https://rutilea.com"
+  },
+  {
+   "id": "ktcloud",
+   "name": "KT Cloud",
+   "country": "South Korea",
+   "region": "eastasia",
+   "website": "https://cloud.kt.com"
+  },
+  {
+   "id": "nhncloud",
+   "name": "NHN Cloud",
+   "country": "South Korea",
+   "region": "eastasia",
+   "website": "https://www.nhncloud.com"
+  },
+  {
+   "id": "kakaocloud",
+   "name": "Kakao Cloud",
+   "country": "South Korea",
+   "region": "eastasia",
+   "website": "https://kakaocloud.com"
+  },
+  {
+   "id": "friendli",
+   "name": "FriendliAI",
+   "country": "South Korea",
+   "region": "eastasia",
+   "website": "https://friendli.ai"
+  },
+  {
+   "id": "twcc",
+   "name": "Taiwan AI Cloud",
+   "country": "Taiwan",
+   "region": "eastasia",
+   "website": "https://www.twcc.ai"
+  },
+  {
+   "id": "gmicloud",
+   "name": "GMI Cloud",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.gmicloud.ai"
+  },
+  {
+   "id": "gcore",
+   "name": "Gcore",
+   "country": "Luxembourg",
+   "region": "eu",
+   "website": "https://gcore.com"
+  },
+  {
+   "id": "hyperstack",
+   "name": "Hyperstack (NexGen Cloud)",
+   "country": "United Kingdom",
+   "region": "eu",
+   "website": "https://www.hyperstack.cloud"
+  },
+  {
+   "id": "civo",
+   "name": "Civo",
+   "country": "United Kingdom",
+   "region": "eu",
+   "website": "https://www.civo.com"
+  },
+  {
+   "id": "ori",
+   "name": "Ori",
+   "country": "United Kingdom",
+   "region": "eu",
+   "website": "https://www.ori.co"
+  },
+  {
+   "id": "cudo",
+   "name": "CUDO Compute",
+   "country": "United Kingdom",
+   "region": "eu",
+   "website": "https://www.cudocompute.com"
+  },
+  {
+   "id": "northerndata",
+   "name": "Taiga Cloud (Northern Data)",
+   "country": "Germany",
+   "region": "eu",
+   "website": "https://northerndata.de"
+  },
+  {
+   "id": "polarise",
+   "name": "Polarise",
+   "country": "Germany",
+   "region": "eu",
+   "website": "https://polarise.eu"
+  },
+  {
+   "id": "lyceum",
+   "name": "Lyceum",
+   "country": "Germany",
+   "region": "eu",
+   "website": "https://lyceum.technology"
+  },
+  {
+   "id": "tcloudpublic",
+   "name": "T Cloud Public",
+   "country": "Germany",
+   "region": "eu",
+   "website": "https://www.open-telekom-cloud.com"
+  },
+  {
+   "id": "hetzner",
+   "name": "Hetzner GPU Servers",
+   "country": "Germany",
+   "region": "eu",
+   "website": "https://www.hetzner.com/dedicated-rootserver/matrix-gpu/"
+  },
+  {
+   "id": "outscale",
+   "name": "3DS OUTSCALE",
+   "country": "France",
+   "region": "eu",
+   "website": "https://en.outscale.com"
+  },
+  {
+   "id": "sesterce",
+   "name": "Sesterce",
+   "country": "France",
+   "region": "eu",
+   "website": "https://www.sesterce.com"
+  },
+  {
+   "id": "koyeb",
+   "name": "Koyeb",
+   "country": "France",
+   "region": "eu",
+   "website": "https://www.koyeb.com"
+  },
+  {
+   "id": "nebul",
+   "name": "Nebul",
+   "country": "Netherlands",
+   "region": "eu",
+   "website": "https://nebul.com"
+  },
+  {
+   "id": "leafcloud",
+   "name": "Leafcloud",
+   "country": "Netherlands",
+   "region": "eu",
+   "website": "https://www.leaf.cloud"
+  },
+  {
+   "id": "hostkey",
+   "name": "HOSTKEY",
+   "country": "Netherlands",
+   "region": "eu",
+   "website": "https://hostkey.com"
+  },
+  {
+   "id": "greenpt",
+   "name": "GreenPT",
+   "country": "Netherlands",
+   "region": "eu",
+   "website": "https://greenpt.ai"
+  },
+  {
+   "id": "evroc",
+   "name": "evroc",
+   "country": "Sweden",
+   "region": "eu",
+   "website": "https://www.evroc.com"
+  },
+  {
+   "id": "berget",
+   "name": "Berget AI",
+   "country": "Sweden",
+   "region": "eu",
+   "website": "https://berget.ai"
+  },
+  {
+   "id": "upcloud",
+   "name": "UpCloud",
+   "country": "Finland",
+   "region": "eu",
+   "website": "https://upcloud.com"
+  },
+  {
+   "id": "cloudferro",
+   "name": "CloudFerro",
+   "country": "Poland",
+   "region": "eu",
+   "website": "https://cloudferro.com"
+  },
+  {
+   "id": "beyondpl",
+   "name": "Beyond.pl",
+   "country": "Poland",
+   "region": "eu",
+   "website": "https://www.beyond.pl"
+  },
+  {
+   "id": "exoscale",
+   "name": "Exoscale",
+   "country": "Switzerland",
+   "region": "eu",
+   "website": "https://www.exoscale.com"
+  },
+  {
+   "id": "cherryservers",
+   "name": "Cherry Servers",
+   "country": "Lithuania",
+   "region": "eu",
+   "website": "https://www.cherryservers.com"
+  },
+  {
+   "id": "contabo",
+   "name": "Contabo GPU",
+   "country": "Germany",
+   "region": "eu",
+   "website": "https://contabo.com"
+  },
+  {
+   "id": "cortecs",
+   "name": "Cortecs",
+   "country": "Austria",
+   "region": "eu",
+   "website": "https://cortecs.ai"
+  },
+  {
+   "id": "opper",
+   "name": "Opper",
+   "country": "Sweden",
+   "region": "eu",
+   "website": "https://opper.ai"
+  },
+  {
+   "id": "macquariecloud",
+   "name": "Macquarie Cloud Services Launch AI",
+   "country": "Australia",
+   "region": "oceania",
+   "website": "https://www.macquariecloudservices.com/data-ai/launch-ai/"
+  },
+  {
+   "id": "magalucloud",
+   "name": "Magalu Cloud",
+   "country": "Brazil",
+   "region": "latam",
+   "website": "https://magalu.cloud/ai-hub/"
+  },
+  {
+   "id": "opendatacenter",
+   "name": "OPEN Datacenter",
+   "country": "Brazil",
+   "region": "latam",
+   "website": "https://www.opendatacenter.com.br/"
+  },
+  {
+   "id": "supernova",
+   "name": "Supernova Cloud",
+   "country": "Brazil",
+   "region": "latam",
+   "website": "https://www.supernovacloud.com.br/cloud/gpu-para-ia"
+  },
+  {
+   "id": "nuplia",
+   "name": "Nuplia",
+   "country": "Brazil",
+   "region": "latam",
+   "website": "https://nuplia.com"
+  },
+  {
+   "id": "bits",
+   "name": "BITS GPU Data Center",
+   "country": "Mexico",
+   "region": "latam",
+   "website": "https://bits.com.mx/en/networking/data-center-gpu-ai"
+  },
+  {
+   "id": "xpandu",
+   "name": "XpandU",
+   "country": "Chile",
+   "region": "latam",
+   "website": "https://xpandu.io/"
+  },
+  {
+   "id": "latitude",
+   "name": "Latitude.sh",
+   "country": "Brazil",
+   "region": "latam",
+   "website": "https://www.latitude.sh"
+  },
+  {
+   "id": "vastai",
+   "name": "Vast.ai",
+   "country": "United States",
+   "region": "us",
+   "website": "https://vast.ai"
+  },
+  {
+   "id": "digitalocean",
+   "name": "DigitalOcean",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.digitalocean.com"
+  },
+  {
+   "id": "paperspace",
+   "name": "Paperspace",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.paperspace.com"
+  },
+  {
+   "id": "voltagepark",
+   "name": "Voltage Park",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.voltagepark.com"
+  },
+  {
+   "id": "hotaisle",
+   "name": "Hot Aisle",
+   "country": "United States",
+   "region": "us",
+   "website": "https://hotaisle.xyz"
+  },
+  {
+   "id": "tensorwave",
+   "name": "TensorWave",
+   "country": "United States",
+   "region": "us",
+   "website": "https://tensorwave.com"
+  },
+  {
+   "id": "massedcompute",
+   "name": "Massed Compute",
+   "country": "United States",
+   "region": "us",
+   "website": "https://massedcompute.com"
+  },
+  {
+   "id": "cirrascale",
+   "name": "Cirrascale",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.cirrascale.com"
+  },
+  {
+   "id": "sfcompute",
+   "name": "SF Compute",
+   "country": "United States",
+   "region": "us",
+   "website": "https://sfcompute.com"
+  },
+  {
+   "id": "salad",
+   "name": "Salad",
+   "country": "United States",
+   "region": "us",
+   "website": "https://salad.com"
+  },
+  {
+   "id": "thundercompute",
+   "name": "Thunder Compute",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.thundercompute.com"
+  },
+  {
+   "id": "lightning",
+   "name": "Lightning AI",
+   "country": "United States",
+   "region": "us",
+   "website": "https://lightning.ai"
+  },
+  {
+   "id": "beam",
+   "name": "Beam",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.beam.cloud"
+  },
+  {
+   "id": "cerebrium",
+   "name": "Cerebrium",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.cerebrium.ai"
+  },
+  {
+   "id": "fal",
+   "name": "fal",
+   "country": "United States",
+   "region": "us",
+   "website": "https://fal.ai"
+  },
+  {
+   "id": "northflank",
+   "name": "Northflank",
+   "country": "United Kingdom",
+   "region": "eu",
+   "website": "https://northflank.com"
+  },
+  {
+   "id": "corvex",
+   "name": "Corvex",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.corvex.ai"
+  },
+  {
+   "id": "ionstream",
+   "name": "Ionstream",
+   "country": "United States",
+   "region": "us",
+   "website": "https://ionstream.ai"
+  },
+  {
+   "id": "parasail",
+   "name": "Parasail",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.parasail.io"
+  },
+  {
+   "id": "featherless",
+   "name": "Featherless",
+   "country": "United States",
+   "region": "us",
+   "website": "https://featherless.ai"
+  },
+  {
+   "id": "inferencenet",
+   "name": "Inference.net",
+   "country": "United States",
+   "region": "us",
+   "website": "https://inference.net"
+  },
+  {
+   "id": "cloudflare",
+   "name": "Cloudflare Workers AI",
+   "country": "United States",
+   "region": "us",
+   "website": "https://developers.cloudflare.com/workers-ai/"
+  },
+  {
+   "id": "databricks",
+   "name": "Databricks Model Serving",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.databricks.com/product/model-serving"
+  },
+  {
+   "id": "watsonx",
+   "name": "IBM watsonx.ai",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.ibm.com/products/watsonx-ai"
+  },
+  {
+   "id": "venice",
+   "name": "Venice",
+   "country": "United States",
+   "region": "us",
+   "website": "https://venice.ai"
+  },
+  {
+   "id": "infermatic",
+   "name": "Infermatic",
+   "country": "United States",
+   "region": "us",
+   "website": "https://infermatic.ai"
+  },
+  {
+   "id": "mancer",
+   "name": "Mancer",
+   "country": "United States",
+   "region": "us",
+   "website": "https://mancer.tech"
+  },
+  {
+   "id": "avian",
+   "name": "Avian",
+   "country": "United States",
+   "region": "us",
+   "website": "https://avian.io"
+  },
+  {
+   "id": "reka",
+   "name": "Reka",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.reka.ai"
+  },
+  {
+   "id": "liquidai",
+   "name": "Liquid AI",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.liquid.ai"
+  },
+  {
+   "id": "inceptionlabs",
+   "name": "Inception Labs",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.inceptionlabs.ai"
+  },
+  {
+   "id": "arcee",
+   "name": "Arcee AI",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.arcee.ai"
+  },
+  {
+   "id": "writer",
+   "name": "Writer",
+   "country": "United States",
+   "region": "us",
+   "website": "https://writer.com"
+  },
+  {
+   "id": "primeintellect",
+   "name": "Prime Intellect",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.primeintellect.ai"
+  },
+  {
+   "id": "shadeform",
+   "name": "Shadeform",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.shadeform.ai"
+  },
+  {
+   "id": "tenstorrent",
+   "name": "Tenstorrent Cloud",
+   "country": "Canada",
+   "region": "ca",
+   "website": "https://tenstorrent.com"
+  },
+  {
+   "id": "ionet",
+   "name": "io.net",
+   "country": "United States",
+   "region": "us",
+   "website": "https://io.net"
+  },
+  {
+   "id": "chutes",
+   "name": "Chutes",
+   "country": "United States",
+   "region": "us",
+   "website": "https://chutes.ai"
+  },
+  {
+   "id": "phala",
+   "name": "Phala",
+   "country": "United States",
+   "region": "us",
+   "website": "https://phala.network"
+  },
+  {
+   "id": "modular",
+   "name": "Modular",
+   "country": "United States",
+   "region": "us",
+   "website": "https://www.modular.com"
+  },
+  {
+   "id": "buzzhpc",
+   "name": "BUZZ HPC",
+   "country": "Canada",
+   "region": "ca",
+   "website": "https://buzzhpc.ai"
+  },
+  {
+   "id": "hypertec",
+   "name": "Hypertec Cloud",
+   "country": "Canada",
+   "region": "ca",
+   "website": "https://hypertec.com"
+  }
+ ],
+ "fedramp": [
+  {
+   "id": "F1603047866",
+   "provider": "Amazon",
+   "offering": "AWS GovCloud",
+   "service": "Amazon Bedrock (serverless models) and Amazon SageMaker",
+   "level": "High",
+   "marketplace": "https://marketplace.fedramp.gov/products/F1603047866"
+  },
+  {
+   "id": "FR2401839361",
+   "provider": "Ask Sage, Inc.",
+   "offering": "Ask Sage",
+   "service": "Ask Sage",
+   "level": "High",
+   "marketplace": "https://marketplace.fedramp.gov/products/FR2401839361"
+  },
+  {
+   "id": "FR1805751477",
+   "provider": "Google",
+   "offering": "Google Services (Google Cloud Platform Products and underlying Infrastructure)",
+   "service": "Gemini Enterprise Agent Platform (formerly Vertex AI): Inference, and Generative models",
+   "level": "High",
+   "marketplace": "https://marketplace.fedramp.gov/products/FR1805751477"
+  },
+  {
+   "id": "F1209051525",
+   "provider": "Microsoft",
+   "offering": "Azure Commercial Cloud",
+   "service": "Azure OpenAI",
+   "level": "High",
+   "marketplace": "https://marketplace.fedramp.gov/products/F1209051525"
+  },
+  {
+   "id": "F1603087869",
+   "provider": "Microsoft",
+   "offering": "Azure Government (includes Dynamics 365)",
+   "service": "Azure OpenAI",
+   "level": "High",
+   "marketplace": "https://marketplace.fedramp.gov/products/F1603087869"
+  },
+  {
+   "id": "AGENCYAMAZONEW",
+   "provider": "Amazon",
+   "offering": "AWS US East/West",
+   "service": "Amazon Bedrock (serverless models) and Amazon SageMaker",
+   "level": "Moderate",
+   "marketplace": "https://marketplace.fedramp.gov/products/AGENCYAMAZONEW"
+  },
+  {
+   "id": "FR2524349489",
+   "provider": "IBM",
+   "offering": "IBM Data Services for Government",
+   "service": "IBM watsonx (foundation models as a service)",
+   "level": "Moderate",
+   "marketplace": "https://marketplace.fedramp.gov/products/FR2524349489"
+  },
+  {
+   "id": "FR2533155773",
+   "provider": "OpenAI",
+   "offering": "ChatGPT Enterprise and API Platform",
+   "service": "ChatGPT Enterprise and API Platform",
+   "level": "Moderate",
+   "marketplace": "https://marketplace.fedramp.gov/products/FR2533155773"
+  },
+  {
+   "id": "FR2604952026",
+   "provider": "Google",
+   "offering": "Gemini for Government",
+   "service": "Gemini for Government",
+   "level": "Low",
+   "marketplace": "https://marketplace.fedramp.gov/products/FR2604952026"
+  },
+  {
+   "id": "FR2604643715",
+   "provider": "Perplexity AI",
+   "offering": "Perplexity Enterprise and API Platform",
+   "service": "Perplexity Enterprise and API Platform",
+   "level": "Low",
+   "marketplace": "https://marketplace.fedramp.gov/products/FR2604643715"
+  }
+ ],
+ "blockedFamilies": [
+  "01-ai",
+  "01.AI",
+  "Alibaba Qwen",
+  "Aquila",
+  "BAAI",
+  "Baichuan",
+  "Baidu ERNIE",
+  "ByteDance",
+  "ByteDance-Seed",
+  "ChatGLM",
+  "CodeGeeX",
+  "DeepSeek",
+  "DeepSeek-R",
+  "DeepSeek-V",
+  "Doubao",
+  "ERNIE",
+  "GLM",
+  "Hailuo",
+  "Huawei",
+  "Hunyuan",
+  "InternLM",
+  "InternVL",
+  "Kimi",
+  "MiniMax",
+  "MiniMaxAI",
+  "Moonshot",
+  "Moonshot AI",
+  "OpenGVLab",
+  "Pangu",
+  "QwQ",
+  "Qwen",
+  "Seed",
+  "Seed-OSS",
+  "SenseNova",
+  "SenseTime",
+  "Skywork",
+  "Spark",
+  "Step",
+  "Step-",
+  "StepFun",
+  "THUDM",
+  "Tencent Hunyuan",
+  "Yi",
+  "Zhipu",
+  "Zhipu AI",
+  "abab",
+  "baichuan-inc",
+  "baidu",
+  "deepseek-ai",
+  "iFlytek Spark",
+  "moonshotai",
+  "stepfun-ai",
+  "tencent",
+  "zai-org"
+ ],
+ "engines": [
+  {
+   "id": "llamacpp",
+   "name": "llama.cpp (built in)"
+  },
+  {
+   "id": "ollama",
+   "name": "Ollama"
+  },
+  {
+   "id": "remote",
+   "name": "External inference providers"
+  }
+ ]
+}

@@ -44,7 +44,7 @@ const FACILITIES = { kern: 0, user: 1, daemon: 3, auth: 4, syslog: 5, authpriv: 
 const BATCH_MAX = 500;               // records per request
 const BATCH_BYTES = 900 * 1024;      // stays under Splunk's 1 MB default request limit and Datadog's 5 MB
 const TEXT_MAX = 32 * 1024;          // conversation text per field when the content opt-in is on
-const SD_ID = 'gtlog@32473';         // RFC 5424 structured-data id (32473 = example enterprise number, RFC 5612)
+const SD_ID = 'gtedgeem@32473';         // RFC 5424 structured-data id (32473 = example enterprise number, RFC 5612)
 const TOKENISH = /(gtobs_[A-Za-z0-9_-]+|sk-[A-Za-z0-9_-]{8,}|[A-Za-z0-9_+/=-]{32,})/g;
 
 const catOf = (r) => (r.type === 'admin' ? 'audit' : r.type === 'event' ? (['api_call', 'network'].includes(r.kind) ? 'api_call' : 'event') : r.type);
@@ -73,8 +73,8 @@ function toEvent(r, d, redactor) {
 const severity = (ev) => (ev.level === 'fatal' ? 2 : ev.level === 'error' ? 3 : ev.level === 'warn' ? 4 : ev.level === 'debug' || ev.level === 'trace' ? 7 : ev.category === 'audit' || ev.kind === 'kill_switch' || ev.kind === 'access' ? 5 : 6);
 const ddStatus = (ev) => (['fatal', 'error'].includes(ev.level) ? 'error' : ev.level === 'warn' ? 'warn' : ev.level === 'debug' || ev.level === 'trace' ? 'debug' : 'info');
 function toECS(ev) {
-  const o = { '@timestamp': ev.ts, message: ev.message || ev.kind || ev.type, event: { id: ev.id, kind: 'event', dataset: 'gtlog.' + ev.category, action: ev.kind || ev.name || ev.type, created: ev.receivedAt, sequence: ev.seq },
-    host: { name: ev.deviceId }, service: { name: PRODUCT, type: PRODUCT_ID, version: ev.serverVersion }, observer: { product: PRODUCT, vendor: 'GT Edge AI', hostname: os.hostname() }, gtlog: ev };
+  const o = { '@timestamp': ev.ts, message: ev.message || ev.kind || ev.type, event: { id: ev.id, kind: 'event', dataset: 'gtedge_em.' + ev.category, action: ev.kind || ev.name || ev.type, created: ev.receivedAt, sequence: ev.seq },
+    host: { name: ev.deviceId }, service: { name: PRODUCT, type: PRODUCT_ID, version: ev.serverVersion }, observer: { product: PRODUCT, vendor: 'GT Edge AI', hostname: os.hostname() }, gtedge_em: ev };
   if (ev.level) o.log = { level: ev.level };
   if (ev.actor) o.user = { name: ev.actor };
   if (ev.type === 'conversation' && ev.data) o.event.outcome = ev.data.ok === false ? 'failure' : 'success';
@@ -82,7 +82,7 @@ function toECS(ev) {
   return o;
 }
 const sdEsc = (v) => String(v).replace(/[\\"\]]/g, (c) => '\\' + c);
-const hostName = () => (os.hostname() || 'gt-log-server').replace(/[^\x21-\x7e]/g, '').slice(0, 255) || '-';
+const hostName = () => (os.hostname() || 'gt-edge-em').replace(/[^\x21-\x7e]/g, '').slice(0, 255) || '-';
 function syslogLine(ev, d, msg) {
   const pri = (FACILITIES[d.config.facility] ?? 16) * 8 + severity(ev);
   const sd = `[${SD_ID} id="${sdEsc(ev.id)}" seq="${ev.seq}" category="${ev.category}" device="${sdEsc(ev.deviceId)}"]`;
@@ -161,8 +161,8 @@ function createForwarding({ cfg, db, cipher, store, redactor = null, log = () =>
   async function row(id) { return db.get('SELECT * FROM forward_destinations WHERE id = $1', [id]); }
   const headSeq = async () => Number((await db.get('SELECT seq FROM chain_head WHERE id = 1')).seq);
   const defaults = (id) => ({ categories: [...DEFAULT_CATEGORIES], minLevel: 'warn', includeContent: false, tls13: false, caCert: '',
-    ...(id === 'datadog' ? { site: 'US1', service: PRODUCT_ID, tags: '' } : {}), ...(id === 'splunk' ? { index: '', sourcetypePrefix: 'gtlog' } : {}),
-    ...(id === 'elastic' ? { index: 'logs-gtlog-default' } : {}), ...(id === 'sumo' ? { sourceCategory: 'gtlog/server' } : {}),
+    ...(id === 'datadog' ? { site: 'US1', service: PRODUCT_ID, tags: '' } : {}), ...(id === 'splunk' ? { index: '', sourcetypePrefix: 'gtedge_em' } : {}),
+    ...(id === 'elastic' ? { index: 'logs-gtedge_em-default' } : {}), ...(id === 'sumo' ? { sourceCategory: 'gtedge-em/server' } : {}),
     ...(id === 'qradar' ? { port: 6514, framing: 'newline' } : {}), ...(id === 'syslog' ? { port: 6514, framing: 'octet', facility: 'local0' } : {}) });
   const dest = (r, id) => ({ id, enabled: !!(r && r.enabled), config: { ...defaults(id), ...((r && r.config) || {}) }, secrets: decSecrets(r && r.secrets), cursor: r ? Number(r.cursor_seq) : 0 });
 
@@ -200,19 +200,19 @@ function createForwarding({ cfg, db, cipher, store, redactor = null, log = () =>
     const c = d.config; const s = d.secrets; const id = d.id; let r;
     const check = (res, okFn) => { if (!(res.status >= 200 && res.status < 300) || (okFn && !okFn(res))) throw new Error(`answered ${res.status}${res.text ? ': ' + res.text.replace(/\s+/g, ' ').slice(0, 160) : ''}`); };
     if (id === 'splunk') {
-      const body = events.map((ev) => JSON.stringify({ time: (Date.parse(ev.ts) || Date.now()) / 1000, host: ev.deviceId, source: PRODUCT_ID, sourcetype: `${c.sourcetypePrefix || 'gtlog'}:${ev.category}`, ...(c.index ? { index: c.index } : {}), event: ev })).join('\n');
+      const body = events.map((ev) => JSON.stringify({ time: (Date.parse(ev.ts) || Date.now()) / 1000, host: ev.deviceId, source: PRODUCT_ID, sourcetype: `${c.sourcetypePrefix || 'gtedge_em'}:${ev.category}`, ...(c.index ? { index: c.index } : {}), event: ev })).join('\n');
       r = await httpsPost(c.url.replace(/\/+$/, '').replace(/\/services\/collector(\/event)?$/, '') + '/services/collector/event', body, { 'content-type': 'application/json', authorization: 'Splunk ' + s.token, 'x-splunk-request-channel': d.channel || crypto.randomUUID() }, d);
       return check(r);
     }
     if (id === 'datadog') {
       const url = c.site === 'custom' ? c.url : `https://http-intake.logs.${DATADOG_SITES[c.site]}/api/v2/logs`;
       const tags = [c.tags, 'source:' + PRODUCT_ID].filter(Boolean).join(',');
-      const body = JSON.stringify(events.map((ev) => ({ ddsource: PRODUCT_ID, service: c.service || PRODUCT_ID, hostname: ev.deviceId, ddtags: `${tags},category:${ev.category},type:${ev.type}`, status: ddStatus(ev), timestamp: Date.parse(ev.ts) || Date.now(), message: ev.message || ev.kind || ev.type, gtlog: ev })));
+      const body = JSON.stringify(events.map((ev) => ({ ddsource: PRODUCT_ID, service: c.service || PRODUCT_ID, hostname: ev.deviceId, ddtags: `${tags},category:${ev.category},type:${ev.type}`, status: ddStatus(ev), timestamp: Date.parse(ev.ts) || Date.now(), message: ev.message || ev.kind || ev.type, gtedge_em: ev })));
       r = await httpsPost(url, body, { 'content-type': 'application/json', 'dd-api-key': s.apiKey }, d);
       return check(r);
     }
     if (id === 'sumo') {
-      r = await httpsPost(s.url, events.map((ev) => JSON.stringify({ timestamp: ev.ts, ...ev })).join('\n'), { 'content-type': 'application/json', 'x-sumo-category': c.sourceCategory || 'gtlog/server', 'x-sumo-name': PRODUCT_ID, 'x-sumo-host': hostName() }, d);
+      r = await httpsPost(s.url, events.map((ev) => JSON.stringify({ timestamp: ev.ts, ...ev })).join('\n'), { 'content-type': 'application/json', 'x-sumo-category': c.sourceCategory || 'gtedge-em/server', 'x-sumo-name': PRODUCT_ID, 'x-sumo-host': hostName() }, d);
       return check(r);
     }
     if (id === 'elastic') {
@@ -229,9 +229,9 @@ function createForwarding({ cfg, db, cipher, store, redactor = null, log = () =>
       const batchId = crypto.createHash('sha256').update(events.map((e) => e.id).join(',')).digest('hex').slice(0, 32);
       const ts = String(Math.floor(Date.now() / 1000));
       const body = JSON.stringify({ source: PRODUCT_ID, product: PRODUCT, serverVersion: pkg.version, batchId, sentAt: new Date().toISOString(), count: events.length, events });
-      const h = { 'content-type': 'application/json', 'x-gtlog-batch-id': batchId, 'idempotency-key': batchId, 'x-gtlog-timestamp': ts };
+      const h = { 'content-type': 'application/json', 'x-gtedge-em-batch-id': batchId, 'idempotency-key': batchId, 'x-gtedge-em-timestamp': ts };
       if (s.authorization) h.authorization = s.authorization;
-      if (s.signingSecret) h['x-gtlog-signature'] = 'sha256=' + crypto.createHmac('sha256', s.signingSecret).update(ts + '.' + body).digest('hex');
+      if (s.signingSecret) h['x-gtedge-em-signature'] = 'sha256=' + crypto.createHmac('sha256', s.signingSecret).update(ts + '.' + body).digest('hex');
       r = await httpsPost(c.url, body, h, d);
       return check(r);
     }
@@ -241,7 +241,7 @@ function createForwarding({ cfg, db, cipher, store, redactor = null, log = () =>
   // Deliver the pending records of one destination, batch by batch, advancing the cursor after each accepted batch.
   async function drain(id, maxBatches = 20) {
     const r = await row(id); if (!r || !r.enabled || !featureOn) return { sent: 0 };
-    const d = dest(r, id); d.channel = crypto.createHash('sha256').update('gtlog-channel:' + id).digest('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*/, '$1-$2-$3-$4-$5');
+    const d = dest(r, id); d.channel = crypto.createHash('sha256').update('gtedge-em-channel:' + id).digest('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*/, '$1-$2-$3-$4-$5');
     let sent = 0; let batches = 0;
     while (batches < maxBatches && !stopped) {
       const head = await headSeq();

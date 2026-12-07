@@ -1,12 +1,12 @@
-# Deploying GT Log Server
+# Deploying GT Edge Endpoint Manager
 
 ## Quick install (recommended)
 
 On an Ubuntu 22.04+ or Debian 12+ server (2 GB RAM, 10 GB disk minimum). On x86_64 the CPU must report AVX2 (Intel Haswell 2013 / AMD 2015 or newer); in a virtual machine set the CPU type to `host` (Proxmox) or host-passthrough (KVM), because generic CPU types hide it. The installer checks first and stops with instructions (exit code 132 / "Illegal instruction" in the image build was this problem in 0.6.0). `--allow-no-avx2` installs anyway with streaming to object storage and archive reads turned off:
 
 ```bash
-git clone <this repository> gt-log && cd gt-log
-sudo ./install.sh
+git clone https://github.com/GT-Edge-AI/GT-Edge-Endpoint-Manager.git && cd GT-Edge-Endpoint-Manager
+sudo ./install-gt-edge-endpoint-manager.sh
 ```
 
 The installer asks two questions up front:
@@ -16,7 +16,7 @@ The installer asks two questions up front:
    - **IP address / LAN**: the server serves HTTPS itself on `https://<ip>:8088`, TLS 1.3 only, with your certificate or a generated one (Desktop pins its fingerprint).
 2. **Encrypted volume for the database** (LUKS2), unless the machine already has full-disk encryption.
 
-It then installs Docker, generates all secrets, starts the stack, waits for the health check and adds a `gt-log` systemd unit so it starts at boot.
+It then installs Docker, generates all secrets, starts the stack, waits for the health check and adds the hardened `gt-edge-endpoint-manager` systemd unit (launchd on a Mac, see [MACOS.md](MACOS.md)) so it starts at boot, makes the installed code read-only and immutable ([TAMPER.md](TAMPER.md)) and adds the `sudo gt-edge-em` admin command.
 
 ### Cloudflare API token
 
@@ -38,19 +38,19 @@ If per-hostname TLS settings are not available on your plan, the installer offer
 
 ```bash
 sudo CF_API_TOKEN=… CF_ACCOUNT_ID=… OBS_HOSTNAME=obs.example.com OBS_ENCRYPT_VOLUME=yes OBS_VOLUME_GB=100 \
-  ./install.sh --mode cloudflare --unattended
-sudo OBS_IP=10.0.0.5 OBS_ENCRYPT_VOLUME=no ./install.sh --mode ip --unattended
+  ./install-gt-edge-endpoint-manager.sh --mode cloudflare --unattended
+sudo OBS_IP=10.0.0.5 OBS_ENCRYPT_VOLUME=no ./install-gt-edge-endpoint-manager.sh --mode ip --unattended
 # with scheduled Backblaze B2 backups (keyID and applicationKey from the Backblaze console):
 sudo CF_API_TOKEN=… CF_ACCOUNT_ID=… OBS_HOSTNAME=obs.example.com OBS_BACKUP_PROVIDER=b2 OBS_BACKUP_BUCKET=audit-backups \
-  OBS_BACKUP_REGION=us-west-004 OBS_BACKUP_KEY_ID=… OBS_BACKUP_APP_KEY=… ./install.sh --mode cloudflare --unattended
+  OBS_BACKUP_REGION=us-west-004 OBS_BACKUP_KEY_ID=… OBS_BACKUP_APP_KEY=… ./install-gt-edge-endpoint-manager.sh --mode cloudflare --unattended
 ```
 
 ### Validate the installation, super admin login and users (0.6.2)
 
 ```bash
-sudo ./install.sh --validate                         # check everything, PASS / FAIL / NOTE per item; safe to rerun any time
-sudo ./install.sh --reset-admin [email]              # new super admin password, shown once on your terminal
-sudo ./install.sh --add-user <email> <admin|auditor|security> [name]
+sudo ./install-gt-edge-endpoint-manager.sh --validate                         # check everything, PASS / FAIL / NOTE per item; safe to rerun any time
+sudo ./install-gt-edge-endpoint-manager.sh --reset-admin [email]              # new super admin password, shown once on your terminal
+sudo ./install-gt-edge-endpoint-manager.sh --add-user <email> <admin|auditor|security> [name]
 ```
 
 At the end of an install the super admin's address, username and password are shown once on the installer's terminal (scroll up in the output; with no terminal, in a root-only file the installer names). The server keeps only a hash. You are asked to choose a new password at first sign-in. The setup token in `secrets/obs_admin_token` keeps working as a break-glass sign-in.
@@ -60,21 +60,21 @@ Once signed in, the super admin adds the people who manage the server under **Se
 ### Connect Desktop apps and Google sign-in (0.6.3)
 
 ```bash
-sudo ./install.sh --desktop-config ["Tom's MacBook"] [days]   # encrypted, signed config file for GT Edge Desktop (or in the console)
-sudo ./install.sh --configure-sso                            # Google Workspace sign-in, with admin approval of new people
+sudo ./install-gt-edge-endpoint-manager.sh --desktop-config ["Tom's MacBook"] [days]   # encrypted, signed config file for GT Edge Desktop (or in the console)
+sudo ./install-gt-edge-endpoint-manager.sh --configure-sso                            # Google Workspace sign-in, with admin approval of new people
 ```
 
 The config file is saved in `desktop-configs/` (root only) and holds no API key, only a one-time enrollment code. Details: [DESKTOP_CONFIG.md](DESKTOP_CONFIG.md) and [SSO.md](SSO.md). The HTTPS certificate fingerprint is shown at the end of the install, in `--validate` and in the console's Connect Desktop step.
 
 ### If the installer says the server is not healthy
 
-Check the server yourself. In IP / LAN mode (HTTPS, self-signed certificate) run `curl -k https://<server IP>:8088/healthz`; behind the Cloudflare Tunnel run `curl http://127.0.0.1:8088/healthz`. A healthy server answers `{"ok":true,"db":"up",...}`. Installers before 0.6.2 probed with the wrong scheme and could report a working server as unhealthy; `git pull` and re-run `sudo ./install.sh` (it keeps your volume, secrets and certificates).
+Check the server yourself. In IP / LAN mode (HTTPS, self-signed certificate) run `curl -k https://<server IP>:8088/healthz`; behind the Cloudflare Tunnel run `curl http://127.0.0.1:8088/healthz`. A healthy server answers `{"ok":true,"db":"up",...}`. Installers before 0.6.2 probed with the wrong scheme and could report a working server as unhealthy; `git pull` and re-run `sudo ./install-gt-edge-endpoint-manager.sh` (it keeps your volume, secrets and certificates).
 
 ## After install
 
 Everything after installation is done in the web console. No commands, configuration files or SQL are needed.
 
-1. Open the server address and sign in with the setup token: `sudo cat /opt/gt-log/secrets/obs_admin_token`.
+1. Open the server address and sign in with the setup token: `sudo cat /opt/gt-edge-em/secrets/obs_admin_token`.
 2. The **setup guide** opens and walks through:
    1. your own admin account (a temporary password is shown once; you choose your own at first sign-in);
    2. object storage: provider (AWS S3, Cloudflare R2, Backblaze B2, MinIO or other S3-compatible), bucket and keys, with a **Test connection** button; saving always tests first;
@@ -84,20 +84,20 @@ Everything after installation is done in the web console. No commands, configura
    6. single sign-on (optional) with a **Test provider** button, and more users with their roles;
    7. your first Desktop API key and the address to paste into GT Edge Desktop.
    Steps can be skipped and finished later; the overview shows what is still open, and everything stays changeable under **Settings**.
-3. In GT Edge Desktop (4.3.43 or later) → Settings → GT Log Server, turn it on, paste the address and key, press **Test connection**, and select what to send (Conversations is off until selected).
+3. In GT Edge Desktop (4.3.43 or later) → Settings → GT Edge Endpoint Manager, turn it on, paste the address and key, press **Test connection**, and select what to send (Conversations is off until selected).
 4. Once personal accounts or single sign-on work, consider turning off the setup-token sign-in (`OBS_LOCAL_ADMIN_LOGIN=false`).
 5. Back up `secrets/obs_encryption_keys` (the master key) and, if present, `secrets/backup_keys` somewhere separate ([SECURITY.md](SECURITY.md)). Without the master key, neither the database nor the archive in object storage can be read.
 6. Test the restore procedure once ([BACKUP.md](BACKUP.md)).
 
 Settings given in `.env` or secret files still work and override the console; the console shows them as "set by server". On servers upgraded from 0.3.0, remove `OBS_LAKE_ENABLED`, `OBS_LAKE_FLUSH_SECONDS`, `OBS_OIDC_PROVIDER_NAME` and `OBS_OIDC_ALLOWED_DOMAINS` from `.env` if they were only copied from the example file, so that they can be managed in the console.
 
-## Product name and installations made before 0.5.0
+## Names, and installations of GT Log Server
 
-The product was renamed from GT Edge Observability and Audit Server to **GT Log Server** in 0.5.0. Nothing an existing installation depends on was renamed: environment variables keep the `OBS_` prefix, secret files keep their names (`obs_admin_token`, `obs_encryption_keys`), API paths and the `gtobs_` API key prefix are unchanged, and the database is untouched apart from the wording of one error message (migration `006_product_name.sql`).
+From 0.6.5 the product is **GT Edge Endpoint Manager**, with one set of names: `/opt/gt-edge-em`, the `gt-edge-em` Docker Compose project (volume `gt-edge-em_pgdata`), `/var/lib/gt-edge-em` and `/etc/gt-edge-em` for the optional encrypted volume, the `gt-edge-endpoint-manager.service` systemd unit (launchd `ai.gtedge.endpoint-manager` on a Mac) and the host command `sudo gt-edge-em`. A GT Log Server installation (`/opt/gt-log`, or `/opt/gt-obs`) is not upgraded in place: the installer finds it and migrates it once, keeping its data, settings, keys, Deployment country lock and host binding. See [MIGRATION.md](MIGRATION.md).
 
-New installations use `/opt/gt-log`, the `gt-log` Docker Compose project (volume `gt-log_pgdata`), `/var/lib/gt-log` and `/etc/gt-log` for the optional encrypted volume, and the `gt-log.service` systemd unit. An installation made before 0.5.0 keeps `/opt/gt-obs`, the `gt-obs` Compose project and its `gt-obs_pgdata` volume, its LUKS volume and its Cloudflare tunnel; the installer detects it and keeps those names. Re-running the installer replaces `gt-obs.service` with `gt-log.service`. To upgrade without the installer, pull the new version into the existing directory and run `docker compose up -d --build` as before; the Compose project name stays `gt-obs` unless `COMPOSE_PROJECT_NAME` is set in `.env`. Do not add `COMPOSE_PROJECT_NAME=gt-log` to an existing installation, because the database volume is tied to the project name. The command line is `gt-log`; `gt-obs` remains as an alias.
+Kept on purpose (not product names): the `OBS_` setting prefix, secret file names (`obs_admin_token`, `obs_encryption_keys`), API paths, the `gtobs_` API key prefix, the `obs` database, and the identifiers inside signed data.
 
-## Layout (`/opt/gt-log`, or `/opt/gt-obs` before 0.5.0)
+## Layout (`/opt/gt-edge-em`)
 
 | Path | What |
 |---|---|
@@ -156,7 +156,7 @@ See `.env.example`. Every secret can also be given as a file with the `_FILE` su
 ## Operations
 
 ```bash
-cd /opt/gt-log
+cd /opt/gt-edge-em
 docker compose ps                                   # status
 docker compose logs -f app                          # logs
 docker compose exec app node src/cli.js verify      # integrity check (exit 1 if broken)
@@ -170,4 +170,4 @@ docker compose exec app node src/cli.js verify-lake  # verify the hash chain of 
 docker compose exec db pg_dump -U obs obs | gzip > obs-$(date +%F).sql.gz   # manual dump (records stay encrypted)
 ```
 
-Upgrades: pull the new version into `/opt/gt-log`, then `docker compose --profile cloudflare up -d --build`. Migrations run at start.
+Upgrades: pull the new version into `/opt/gt-edge-em`, then `docker compose --profile cloudflare up -d --build`. Migrations run at start.

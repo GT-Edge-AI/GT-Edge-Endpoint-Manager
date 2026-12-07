@@ -1,5 +1,5 @@
 'use strict';
-// 0.6.2: the health probe (Dockerfile HEALTHCHECK and install.sh) must speak the scheme the server speaks. In IP / LAN mode
+// 0.6.2: the health probe (Dockerfile HEALTHCHECK and the installer) must speak the scheme the server speaks. In IP / LAN mode
 // that is HTTPS with a self-signed certificate; 0.6.0/0.6.1 probed plain http with wget and called a working server unhealthy.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -41,14 +41,14 @@ test('healthcheck.js: plain http without OBS_TLS_CERT (Cloudflare mode); unhealt
   const gone = await probe({ OBS_PORT: '9' }); assert.equal(gone.code, 1); assert.match(gone.e, /could not reach http:\/\/127\.0\.0\.1:9\/healthz/);
 });
 
-test('install.sh wait_healthy: succeeds against an https server, and prints the real error when it never answers', { skip: !hasOpenssl && 'openssl not installed' }, async () => {
+test('installer wait_healthy: succeeds against an https server, and prints the real error when it never answers', { skip: !hasOpenssl && 'openssl not installed' }, async () => {
   const c = selfSigned(); const srv = https.createServer({ cert: c.cert, key: c.key }, handler(200, { ok: true, db: 'up' })); const port = await listen(srv);
   // stub docker: "exec ... node scripts/healthcheck.js" runs the probe locally; "ps" and "logs" print fixed text
   const stub = `docker() { shift; while [[ "$1" == --profile ]]; do shift 2; done; case "$1" in exec) node scripts/healthcheck.js ;; ps) if [[ "$*" == *-q* ]]; then echo abc; else echo "app running"; fi ;; logs) echo "app log line" ;; esac; }`;
-  const ok = await sh(`source ./install.sh; ${stub}; MODE=ip; INSTALL_DIR=/nonexistent; wait_healthy; echo DONE`, { OBS_PORT: String(port), OBS_TLS_CERT: '/x' });
+  const ok = await sh(`source ./install-gt-edge-endpoint-manager.sh; ${stub}; MODE=ip; INSTALL_DIR=/nonexistent; wait_healthy; echo DONE`, { OBS_PORT: String(port), OBS_TLS_CERT: '/x' });
   assert.equal(ok.status, 0, ok.stdout + ok.stderr); assert.match(ok.stdout, /Server is healthy/); srv.close();
   const fast = `sleep() { :; }; seq() { command seq 1 2; }`;
-  const bad = await sh(`source ./install.sh; ${stub}; ${fast}; MODE=ip; INSTALL_DIR=/nonexistent; OBS_PUBLISHED_PORT=9; wait_healthy`, { OBS_PORT: '9', OBS_TLS_CERT: '/x' });
+  const bad = await sh(`source ./install-gt-edge-endpoint-manager.sh; ${stub}; ${fast}; MODE=ip; INSTALL_DIR=/nonexistent; OBS_PUBLISHED_PORT=9; wait_healthy`, { OBS_PORT: '9', OBS_TLS_CERT: '/x' });
   assert.notEqual(bad.status, 0); assert.match(bad.stdout + bad.stderr, /could not reach https:\/\/127\.0\.0\.1:9\/healthz/); assert.match(bad.stdout, /app log line/); assert.match(bad.stdout + bad.stderr, /curl -k https:\/\/127\.0\.0\.1:9\/healthz/);
 });
 

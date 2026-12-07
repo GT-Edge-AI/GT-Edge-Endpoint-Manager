@@ -1,6 +1,42 @@
-# GT Log Server change log
+# GT Edge Endpoint Manager change log
+
+Called GT Log Server up to 0.6.4. Repository: https://github.com/GT-Edge-AI/GT-Edge-Endpoint-Manager
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
+
+## 0.6.5
+
+### Scope
+
+GT Log Server is renamed **GT Edge Endpoint Manager**, a clean rename with one set of names, and becomes the configuration tool for GT Edge Desktop endpoints (endpoint profiles). Also new: tamper hardening with a signed release manifest, a console that works on phones, a macOS installer, and a one-time migration for GT Log Server installations. The repository is now [GT-Edge-AI/GT-Edge-Endpoint-Manager](https://github.com/GT-Edge-AI/GT-Edge-Endpoint-Manager).
+
+### Changes
+
+- **Endpoint profiles** (console, Endpoints). A profile sets the models a Desktop app may use (Desktop's own catalog; Chinese model families are never offered and are refused), engines (llama.cpp, Ollama, external providers), the data mode (this server's locked mode or stricter), inference providers (no China-based providers) or FedRAMP services (US Military), logging level, update channel (stable, beta, pinned), features, limits and whether users can change the settings. Each version is signed with the server's Ed25519 config signing key and reaches Desktop in the Desktop config file, at enrollment and on every sync (`GET /v1/profile`, with `If-None-Match`). Devices are assigned under API keys; the console shows which version each device has. Format: docs/ENDPOINT_PROFILES.md.
+- **Rename.** Installer `install-gt-edge-endpoint-manager.sh` (no `install.sh` wrapper), folder `/opt/gt-edge-em`, service `gt-edge-endpoint-manager.service`, admin command `sudo gt-edge-em`, Compose project `gt-edge-em`, image `gt-edge-endpoint-manager:local`, `/v1/info` product `GT Edge Endpoint Manager` (id `gt-edge-endpoint-manager`, no `formerNames`), SIEM names (`gtedge_em`, `X-GTEdge-EM-*`), Desktop config file names `GT-Edge-EM-<label>.gtlogcfg`.
+- **Migration** (`--migrate`): a GT Log Server installation in `/opt/gt-log` (or `/opt/gt-obs`) is found and moved once: database dump first, old service stopped, secrets, certificates, Desktop configs and settings moved, the same database volume reused, the Deployment country lock and host binding kept, old service and image removed, the old folder kept without secrets. If the new service is not healthy, everything is put back. docs/MIGRATION.md.
+- **Tamper hardening.** Signed release manifest (SHA-256 of every code file, Ed25519 by the GT Edge release key whose private key is never on a server), checked at start and every 5 minutes. On a mismatch the server refuses to start (`OBS_TAMPER_MODE=refuse`, default) or runs in read-only alert mode (`readonly`); found while running, it switches to read-only alert mode. Installed code read-only and immutable (`chattr +i`); app container read-only, unprivileged, no capabilities, `no-new-privileges`; hardened systemd unit (`ProtectSystem=strict`, `NoNewPrivileges` and more). `--validate` checks all of it. docs/TAMPER.md.
+- **macOS installer** (Apple Silicon and Intel): Homebrew tools, Docker Desktop, OrbStack or Colima, AVX2 check on Intel only, launchd instead of systemd, FileVault instead of LUKS, host binding to the hardware `IOPlatformUUID`. docs/MACOS.md.
+- **Mobile console.** Every page works at 360 to 420 px: a Menu button for the sections, tables shown as cards, 44 px touch targets, 16 px form text, one-column forms; WCAG AA contrast in light and dark.
+- Fixed: the installer's menu never appeared on a second run.
+
+### Security and audit impact
+
+- New audit entries: `profile.create`, `profile.update` (before and after), `profile.archive`, `profile.assign`, `integrity.verified`, `integrity.unsigned`, `integrity.tampered`, `install.migrate`.
+- Every ingest answer carries `serverIntegrity` and `profileVersion`, so Desktop can stop sending when the server reports tampering and sync a new profile.
+- Read-only alert mode accepts no data and no changes (423; ingest 503) until the server is reinstalled from a signed release.
+
+### Compatibility
+
+- Paired Desktop apps keep working (same address, API keys, certificate and `/v1` API). Desktop config files keep the v1 format identifiers (`gtlogcfg`, read by Desktop 4.3.65+).
+- Kept on purpose: `OBS_` settings, `gtobs_` keys, the `obs` database, and the identifiers inside signed deployment locks, watermarks and host IDs, so existing locks and backups stay valid.
+- SIEM receivers that match the old names (`gtlog`, `X-GTLog-*`, `gt-log-server`) need updating; saved destination settings keep their values.
+- The console theme choice is stored under a new name; choose it once more.
+
+### Known limitations
+
+- Someone with root on the host can still remove the protections on purpose; see docs/TAMPER.md.
+- Desktop enforcement of endpoint profiles and `serverIntegrity` is a GT Edge Desktop change (held FR).
 
 ## 0.6.4
 

@@ -1,5 +1,5 @@
 'use strict';
-const { PRODUCT, PRODUCT_ID, FORMER_NAMES } = require('./product');
+const { PRODUCT, PRODUCT_ID } = require('./product');
 // HTTP layer: routing, body parsing, auth checks, HTTPS/TLS 1.3 enforcement, rate limiting, static web UI.
 const fs = require('fs');
 const path = require('path');
@@ -13,7 +13,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 const isPrivate = (a) => isLoopback(a) || /^(::ffff:)?(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a) || /^f[cd]/i.test(a);
 
-function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, deployment = null, log = () => {} }) {
+function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, deployment = null, profiles = null, integrity = null, log = () => {} }) {
   const started = Date.now();
   const buckets = new Map();   // per-key rate limit: { count, windowStart }
 
@@ -107,7 +107,7 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
     try { return [200, await desktopConfigs.enroll(await readBody(req), ip)]; } catch (e) { if (e.status === 401 || e.status === 400) { f.n++; enrollFails.set(ip, f); } throw e; }
   });
   on('GET', '/healthz', async () => { let dbOk = false; try { dbOk = await db.ping(); } catch (_) {} return [dbOk ? 200 : 503, { ok: dbOk, db: dbOk ? 'up' : 'down', version: pkg.version, uptimeSec: Math.round((Date.now() - started) / 1000) }]; });
-  on('GET', '/v1/info', async () => [200, { product: PRODUCT, productId: PRODUCT_ID, formerNames: FORMER_NAMES, version: pkg.version, schema: 2, ingestUrl: cfg.publicUrl + '/v1/ingest', tls: 'TLS 1.3 required' , ...(await certInfo()), deployment: await publicDeployment() }]);
+  on('GET', '/v1/info', async () => [200, { product: PRODUCT, productId: PRODUCT_ID, version: pkg.version, schema: 2, ingestUrl: cfg.publicUrl + '/v1/ingest', tls: 'TLS 1.3 required' , ...(await certInfo()), deployment: await publicDeployment(), integrity: integrity ? { state: integrity.publicState(), version: (integrity.status().last || {}).version || null, signer: (integrity.status().last || {}).signer || null } : null }]);
   // 0.6.4: the Deployment country lock (public: country and data mode only, never the host ID)
   async function publicDeployment() {
     if (!deployment) return null;
@@ -120,7 +120,17 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
   for (const m of ['PUT', 'PATCH', 'DELETE']) on(m, '/api/deployment', async (req) => { await need(req, 'admin'); throw httpErr(409, 'the deployment country can never be changed; changing country means reinstalling with a fresh database'); });
 
   // ---- device (Desktop app) API ----
-  on('POST', '/v1/ingest', async (req) => { const key = await deviceKey(req); const body = await readBody(req); const r = await store.ingest(key, body, clientIp(req)); return [r.rejected.length && !r.stored && !r.duplicates ? 400 : 200, r]; });
+  on('POST', '/v1/ingest', async (req) => { const key = await deviceKey(req); const body = await readBody(req); const r = await store.ingest(key, body, clientIp(req));
+    // 0.6.5: every answer tells Desktop the server's integrity state (stop sending when "tampered") and its profile version
+    r.serverIntegrity = integrity ? integrity.publicState() : 'unknown';
+    if (profiles) { const p = await db.get('SELECT p.version FROM api_keys k JOIN endpoint_profiles p ON p.id = k.profile_id WHERE k.id = $1 AND p.archived_at IS NULL', [key.id]); r.profileVersion = p ? p.version : null; }
+    return [r.rejected.length && !r.stored && !r.duplicates ? 400 : 200, r]; });
+  // 0.6.5: Desktop pulls its signed endpoint profile on every sync (If-None-Match: the version it has)
+  on('GET', '/v1/profile', async (req) => {
+    const key = await deviceKey(req); const r = await profiles.forKey(key, { ifVersion: String(req.headers['if-none-match'] || '').replace(/"/g, '') || null });
+    if (r.notModified) return [304, '', { etag: '"' + r.version + '"' }];
+    return [200, { profile: r.profile, version: r.version || null, serverIntegrity: r.integrity }];
+  });
   on('GET', '/v1/ping', async (req) => { const key = await deviceKey(req); return [200, { ok: true, product: PRODUCT, productId: PRODUCT_ID, version: pkg.version, schema: 2, keyName: key.name, deviceId: key.device_id || null, serverTime: new Date().toISOString() }]; });
 
   // ---- auth ----
@@ -164,6 +174,16 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
   on('GET', '/api/export', async (req, res, p, q) => { const who = await need(req, 'content'); const fmt = q.format === 'csv' ? 'csv' : 'json'; const r = await store.exportRecords(q, fmt, who);
     const name = `gt-edge-audit-${new Date().toISOString().replace(/[:.]/g, '-')}.${fmt}`;
     return [200, r.body, { 'content-type': r.contentType, 'content-disposition': `attachment; filename="${name}"`, 'x-content-sha256': r.manifest.recordsSha256, 'x-chain-head-seq': String(r.manifest.chainHead.seq), 'x-chain-head-hash': r.manifest.chainHead.hash }]; });
+  on('GET', '/api/integrity', async (req) => { await need(req, 'admin'); return [200, integrity ? integrity.status() : { state: 'unknown' }]; });
+  on('POST', '/api/integrity/check', async (req) => { await need(req, 'admin'); await integrity.run('manual'); return [200, integrity.status()]; });
+  // 0.6.5: Endpoint profiles (admin)
+  on('GET', '/api/profiles', async (req) => { await need(req, 'admin'); return [200, { profiles: await profiles.list() }]; });
+  on('GET', '/api/profiles/catalog', async (req) => { await need(req, 'admin'); return [200, await profiles.catalog()]; });
+  on('POST', '/api/profiles', async (req) => { const who = await need(req, 'admin'); return [201, await profiles.create(await readBody(req), who)]; });
+  on('GET', '/api/profiles/:id', async (req, res, p) => { await need(req, 'admin'); const r = await profiles.get(p.id); if (!r) throw httpErr(404, 'no such profile'); return [200, r]; });
+  on('PUT', '/api/profiles/:id', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await profiles.update(p.id, await readBody(req), who)]; });
+  on('POST', '/api/profiles/:id/archive', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await profiles.archive(p.id, who)]; });
+  on('PUT', '/api/keys/:id/profile', async (req, res, p) => { const who = await need(req, 'admin'); const b = await readBody(req); return [200, await profiles.assign(p.id, b.profileId || null, who)]; });
   on('GET', '/api/keys', async (req) => { await need(req, 'admin'); return [200, { keys: await store.listKeys(), ingestUrl: cfg.publicUrl + '/v1/ingest' }]; });
   on('POST', '/api/keys', async (req) => { const who = await need(req, 'admin'); return [201, await store.createKey(await readBody(req), who)]; });
   on('PATCH', '/api/keys/:id', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await store.renameKey(p.id, (await readBody(req)).name, who)]; });
@@ -220,6 +240,11 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
       if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.headers.authorization && !req.headers['x-api-key']) {
         const origin = req.headers.origin; const host = req.headers['x-forwarded-host'] || req.headers.host;
         if (origin && new URL(origin).host !== host && origin !== cfg.publicUrl) throw httpErr(403, 'cross-site request refused');
+      }
+      // 0.6.5: read-only alert mode after a failed integrity check: nothing is written, Desktop is told to stop sending
+      if (integrity && integrity.readOnly() && req.method !== 'GET' && req.method !== 'HEAD' && !/^\/auth\/(login|logout)$/.test(url.pathname)) {
+        if (url.pathname === '/v1/ingest') return send(res, 503, { ok: false, serverIntegrity: 'tampered', error: 'this server failed its code integrity check and accepts no data; stop sending and alert your administrator' });
+        return send(res, 423, { ok: false, serverIntegrity: 'tampered', error: 'read-only alert mode: the server failed its code integrity check, so no changes are accepted. See Settings, Integrity.' });
       }
       for (const r of routes) {
         if (r.method !== req.method) continue;

@@ -1,6 +1,6 @@
 'use strict';
 // 0.6.4 (Tom, Dec 7 1:17-1:20 PM): the Deployment country and the GT Edge Desktop data mode this server is locked to.
-// The modes mirror GT Edge Desktop src/lib/regions.js (4.3.65): same ids, labels and meanings. The Log Server does not
+// The modes mirror GT Edge Desktop src/lib/regions.js (4.3.65): same ids, labels and meanings. The Endpoint Manager does not
 // route inference, so the endpoint lists stay in Desktop; only the mode identity travels (in /v1/info and the config file).
 // Countries: ISO 3166-1; country -> mode: World Bank regions + EU/EEA lists (see scripts/build-countries.py).
 const MODES = [

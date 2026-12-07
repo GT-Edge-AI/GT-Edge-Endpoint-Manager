@@ -1,22 +1,24 @@
 # GT Edge Desktop config files (0.6.3)
 
-The easiest and safest way to connect a GT Edge Desktop app: the admin creates an **encrypted, signed config file** in the console (Connect Desktop, or Settings, API keys, **Create Desktop config**) or with `sudo ./install.sh --desktop-config`. Desktop imports it (Observability, GT Log Server, **Import config**), shows who signed it and the server certificate, and sets everything up in one click: the address, the certificate pin, the approval of the host for US Business, what to send and its own API key.
+The easiest and safest way to connect a GT Edge Desktop app: the admin creates an **encrypted, signed config file** in the console (Connect Desktop, or Settings, API keys, **Create Desktop config**) or with `sudo ./install-gt-edge-endpoint-manager.sh --desktop-config`. Desktop imports it (Observability, GT Edge Endpoint Manager, **Import config**), shows who signed it and the server certificate, and sets everything up in one click: the address, the certificate pin, the approval of the host for US Business, what to send and its own API key.
 
 The file holds **no API key**. It holds a one-time enrollment code that Desktop exchanges for its own key on first connect. The code expires (1 hour to 30 days, 7 days by default), works once, can be revoked before use, and every step is in the audit log. The passphrase is never stored by the server: send the file and tell the passphrase separately.
 
-The manual path stays: paste the address, an API key and the certificate fingerprint (shown in Connect Desktop, in `sudo ./install.sh --validate` and at `GET /v1/info`).
+The manual path stays: paste the address, an API key and the certificate fingerprint (shown in Connect Desktop, in `sudo ./install-gt-edge-endpoint-manager.sh --validate` and at `GET /v1/info`).
 
-## 1. What the admin does (Log Server console)
+## 1. What the admin does (Endpoint Manager console)
 
 Connect Desktop step / Settings > API keys > "Create Desktop config":
 label (who or which computer), passphrase (admin types one, min 12 chars, or presses "Generate" for a 24-char one),
 validity (default 7 days, 1 hour to 30 days), what to send (checkboxes, defaults below). The server returns a file
-`GT-Log-<label>.gtlogcfg` (download) and shows the passphrase once. The admin sends the file and tells the passphrase
-separately (out of band). CLI equivalent: `sudo ./install.sh --desktop-config` (or `gt-log desktop-config` in the app container).
+`GT-Edge-EM-<label>.gtlogcfg` (download) and shows the passphrase once. The admin sends the file and tells the passphrase
+separately (out of band). CLI equivalent: `sudo ./install-gt-edge-endpoint-manager.sh --desktop-config` (or `sudo gt-edge-em desktop-config` in the app container).
 
 The file contains NO API key. It contains a one-time enrollment token that Desktop exchanges for its own API key.
 
 ## 2. File format (UTF-8 JSON, file extension .gtlogcfg, MIME application/vnd.gtedge.gtlogcfg+json)
+
+The identifiers `gtlogcfg`, `GTLOGCFG1`, `gt-log-desktop-config` and the `.gtlogcfg` extension are the v1 format's protocol constants, read by GT Edge Desktop 4.3.65 and later. They stay as they are in GT Edge Endpoint Manager 0.6.5 (they are not product names); a format with new identifiers needs a Desktop release that reads it first. New in 0.6.5: the payload carries `profile` (the signed endpoint profile envelope, [ENDPOINT_PROFILES.md](ENDPOINT_PROFILES.md)) when the admin picked one.
 
 ```json
 {
@@ -27,7 +29,7 @@ The file contains NO API key. It contains a one-time enrollment token that Deskt
 }
 ```
 
-Unknown top-level fields: ignore. `gtlogcfg` other than 1: refuse ("made by a newer Log Server").
+Unknown top-level fields: ignore. `gtlogcfg` other than 1: refuse ("made by a newer GT Edge Endpoint Manager").
 
 ### 2.1 Header (`aad`, readable before the passphrase is entered)
 
@@ -55,7 +57,7 @@ Signature (encrypt-then-sign, checked BEFORE asking for the passphrase):
 - signed bytes = UTF8("GTLOGCFG1") || 0x00 || UTF8(aad) || 0x00 || base64url_decode(ct)
 - Ed25519 (RFC 8032, pure, no prehash) with header.signer.publicKey.
 - Node: crypto.verify(null, bytes, {key: Buffer.concat([Buffer.from('302a300506032b6570032100','hex'), raw32]), format:'der', type:'spki'}, sig)
-- Also check sha256(raw32) hex == header.signer.keyId. Bad signature or keyId: refuse, "This file was changed or is not from a GT Log Server".
+- Also check sha256(raw32) hex == header.signer.keyId. Bad signature or keyId: refuse, "This file was changed or is not from a GT Edge Endpoint Manager".
 
 Key derivation: key = scrypt(passphrase, salt, N=131072 (2^17), r=8, p=1, dkLen=32)
 - passphrase = UTF-8 of the string after Unicode NFC normalisation, no trimming.
@@ -84,7 +86,7 @@ payload.server.port == header.port, payload.server.tlsSha256 == header.tlsSha256
     "tlsSubject": "CN=10.32.1.22",
     "tlsExpires": "2029-03-11T16:34:00.000Z"
   },
-  "pin": { "usBusinessApprovedHost": "10.32.1.22", "reason": "GT Log Server telemetry (config file)" },
+  "pin": { "usBusinessApprovedHost": "10.32.1.22", "reason": "GT Edge Endpoint Manager telemetry (config file)" },
   "enrollment": {
     "url": "https://10.32.1.22:8088/v1/enroll",
     "token": "gtenr_<43 base64url chars>",
@@ -129,14 +131,14 @@ keychain exactly as a typed key; the token is then useless.
 ## 6. GET /v1/info (unauthenticated) gains, from 0.6.3
 
 ```json
-{ "product": "GT Log Server", "version": "0.6.3", "tls_sha256": "<64 lowercase hex or null>", "tls_subject": "CN=...", "tls_expires": "...", "config_signing_key": "<signer keyId>" }
+{ "product": "GT Edge Endpoint Manager", "version": "0.6.3", "tls_sha256": "<64 lowercase hex or null>", "tls_subject": "CN=...", "tls_expires": "...", "config_signing_key": "<signer keyId>" }
 ```
 Hints only. Trust comes from the handshake fingerprint compared with the config file (or confirmed by the user on the manual path).
 After enrolling, Desktop may compare config_signing_key with header.signer.keyId and warn if different.
 
 ## 7. Desktop confirm screen (suggested)
 
-Before passphrase: "Config for <label> from GT Log Server at <host>:<port>, expires <date>. Signed by key <first 16 hex of keyId>".
+Before passphrase: "Config for <label> from GT Edge Endpoint Manager at <host>:<port>, expires <date>. Signed by key <first 16 hex of keyId>".
 After passphrase: server, certificate fingerprint (grouped), what will be sent, "Approve <host> for US Business", one button
 "Connect". On Connect: approve host (audited), pin tlsSha256, connect and compare live cert SHA-256 with tlsSha256
 (mismatch: refuse, show both), POST /v1/enroll, store key, turn sending on, Test connection, write an audit record on import.

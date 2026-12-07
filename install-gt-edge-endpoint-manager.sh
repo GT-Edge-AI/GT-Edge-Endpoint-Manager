@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# GT Log Server installer, formerly GT Edge Observability and Audit Server (Ubuntu 22.04+ / Debian 12+, x86_64 or arm64).
+# GT Edge Endpoint Manager installer (Ubuntu 22.04+ / Debian 12+ on x86_64 or arm64, macOS 13+ on Apple Silicon or Intel).
+# GT Edge Endpoint Manager was called GT Log Server up to 0.6.4. An existing /opt/gt-log (or older /opt/gt-obs)
+# installation is found and can be migrated once (--migrate); see docs/MIGRATION.md.
 #
 # What it does:
 #   1. Checks the host, installs Docker (with the compose plugin), openssl, jq and cryptsetup.
@@ -19,34 +21,54 @@
 # and it is passed to curl on stdin (not the command line). Only the tunnel's own run token is saved, in
 # secrets/tunnel.env (mode 600), because cloudflared needs it to connect.
 #
-# Usage: sudo ./install.sh [--dir /opt/gt-log] [--mode cloudflare|ip] [--unattended] [--skip-docker-install]
+# Usage: sudo ./install-gt-edge-endpoint-manager.sh [--dir /opt/gt-edge-em] [--mode cloudflare|ip] [--unattended] [--skip-docker-install]
+#        sudo ./install-gt-edge-endpoint-manager.sh --migrate [--from /opt/gt-log]   one-time move of a GT Log Server installation
 # Unattended mode reads: CF_API_TOKEN, CF_ACCOUNT_ID, OBS_HOSTNAME (cloudflare) or OBS_IP (ip), OBS_ENCRYPT_VOLUME=yes|no,
 #                        OBS_VOLUME_GB, CF_ZONE_WIDE_TLS13=yes|no
 #   Backups (optional): OBS_BACKUP_PROVIDER=s3|r2|b2|minio, OBS_BACKUP_BUCKET, OBS_BACKUP_REGION, OBS_BACKUP_ENDPOINT (minio, or to override),
 #                       OBS_BACKUP_R2_ACCOUNT_ID (r2), OBS_BACKUP_KEY_ID, OBS_BACKUP_APP_KEY (Backblaze: keyID and applicationKey), OBS_BACKUP_SCHEDULE
 #   Streaming (optional, needs the backup storage): OBS_LAKE_ENABLED=yes|no (default yes when storage is set), OBS_LAKE_FLUSH_SECONDS
 #   CPU without AVX2 (some virtual machines hide it): --allow-no-avx2 or OBS_ALLOW_NO_AVX2=yes installs anyway, with streaming off
-#   After install, any time:  sudo ./install.sh --validate                     check the whole installation, pass or fail per item
-#                             sudo ./install.sh --reset-admin [email]          new super admin password (shown once on this terminal)
-#                             sudo ./install.sh --add-user <email> <admin|auditor|security> [name]
-#                             sudo ./install.sh --desktop-config ["label"] [days]  encrypted, signed config file for GT Edge Desktop
-#                             sudo ./install.sh --configure-sso                 Google Workspace (or other OpenID Connect) sign-in
-#   Super admin at install:   OBS_ADMIN_EMAIL (default admin@gt-log.local)
+#   After install, any time:  sudo ./install-gt-edge-endpoint-manager.sh --validate                     check the whole installation, pass or fail per item
+#                             sudo ./install-gt-edge-endpoint-manager.sh --reset-admin [email]          new super admin password (shown once on this terminal)
+#                             sudo ./install-gt-edge-endpoint-manager.sh --add-user <email> <admin|auditor|security> [name]
+#                             sudo ./install-gt-edge-endpoint-manager.sh --desktop-config ["label"] [days]  encrypted, signed config file for GT Edge Desktop
+#                             sudo ./install-gt-edge-endpoint-manager.sh --configure-sso                 Google Workspace (or other OpenID Connect) sign-in
+#   Super admin at install:   OBS_ADMIN_EMAIL (default admin@gt-edge-em.local)
+#   macOS: Docker Desktop, OrbStack or Colima (OBS_MAC_DOCKER=colima|orbstack|docker-desktop installs one with Homebrew)
+#   Admin command on the host after install:  sudo gt-edge-em <command>   (for example: sudo gt-edge-em deployment)
 set -euo pipefail
 
-INSTALLER_VERSION="0.6.4"
-INSTALL_DIR=""          # default /opt/gt-log; an existing installation in /opt/gt-obs (before the rename) is kept in place
-STACK_NAME="gt-log"     # host names: compose project, /var/lib/<name>, /etc/<name>, LUKS mapper, tunnel; gt-obs on older installs
+# macOS ships bash 3.2; this installer needs bash 4+ (Homebrew's bash). Re-run with it when it is there.
+if [[ "${BASH_VERSINFO[0]}" -lt 4 ]]; then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [[ -x "$b" ]] && exec "$b" "$0" "$@"; done
+  echo "This installer needs bash 4 or newer. On macOS: brew install bash, then run it again." >&2; exit 1
+fi
+
+INSTALLER_VERSION="0.6.5"
+PRODUCT_NAME="GT Edge Endpoint Manager"
+INSTALL_DIR=""          # default /opt/gt-edge-em
+STACK_NAME="gt-edge-em" # compose project, /var/lib/<name>, /etc/<name>, LUKS mapper, tunnel name
+SERVICE_NAME="gt-edge-endpoint-manager"   # systemd unit (Linux); launchd label ai.gtedge.endpoint-manager (macOS)
+LAUNCHD_LABEL="ai.gtedge.endpoint-manager"
+HOST_CMD="/usr/local/bin/gt-edge-em"
+OS="$(uname -s)"        # Linux or Darwin
+LEGACY_DIR=""           # a GT Log Server installation found on this host (/opt/gt-log, or /opt/gt-obs from before 0.5)
+MIGRATE=false
+MIGRATE_FROM=""
+MIGRATION_BACKUP_DIR="${OBS_MIGRATION_BACKUP_DIR:-/var/backups/gt-edge-em}"
+LAUNCHD_DIR="/Library/LaunchDaemons"; MAC_LOG_DIR="/Library/Logs/gt-edge-em"
+SYSTEMD_DIR="/etc/systemd/system"
 MODE=""
 UNATTENDED=false
 SKIP_DOCKER_INSTALL=false
-ACTION=""              # install (default) | validate | reset-admin | add-user
+ACTION=""              # install (default) | validate | reset-admin | add-user | desktop-config | configure-sso
 ACTION_ARGS=()
 ALLOW_NO_AVX2=false
 NO_AVX2=false           # set by check_cpu when the CPU does not report AVX2
 MIN_RAM_GB=2
 MIN_DISK_GB=10
-SOURCE_REPO="${OBS_SOURCE_REPO:-https://github.com/GT-Edge-AI/GT-Edge-Log-Server.git}"
+SOURCE_REPO="${OBS_SOURCE_REPO:-https://github.com/GT-Edge-AI/GT-Edge-Endpoint-Manager.git}"
 CF_API="${CF_API:-https://api.cloudflare.com/client/v4}"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
@@ -57,7 +79,7 @@ info() { echo -e "${BLUE}ℹ $1${NC}"; }
 die()  { err "$1"; exit 1; }
 header() {
   echo ""; echo -e "${BLUE}================================================================${NC}"
-  echo -e "${BLUE}  GT Log Server${NC}"
+  echo -e "${BLUE}  ${PRODUCT_NAME}${NC}"
   echo -e "${BLUE}  Installer v${INSTALLER_VERSION}${NC}"
   echo -e "${BLUE}================================================================${NC}"; echo ""
 }
@@ -68,7 +90,7 @@ ask() {  # ask "Question" default -> REPLY
 }
 yesno() { ask "$1 (y/n)" "${2:-y}"; [[ "$REPLY" =~ ^[Yy] ]]; }
 
-show_help() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; }
+show_help() { awk 'NR>1 && !/^#/ {exit} NR>1' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -79,6 +101,8 @@ parse_args() {
       -u|--unattended) UNATTENDED=true ;;
       --skip-docker-install) SKIP_DOCKER_INSTALL=true ;;
       --allow-no-avx2) ALLOW_NO_AVX2=true ;;
+      --migrate) MIGRATE=true ;;
+      --from) MIGRATE_FROM="$2"; MIGRATE=true; shift ;;
       --validate) ACTION=validate ;;
       --reset-admin) ACTION=reset-admin; [[ "${2:-}" != "" && "${2:-}" != -* ]] && { ACTION_ARGS=("$2"); shift; } ;;
       --configure-sso) ACTION=configure-sso ;;
@@ -89,24 +113,27 @@ parse_args() {
   done
 }
 
-# Product renamed to GT Log Server in 0.5.0. Installations made before keep their directory, volume, LUKS and tunnel
-# names (gt-obs) so that re-running the installer or upgrading never orphans their data.
+# 0.6.5: one set of names, GT Edge Endpoint Manager. A GT Log Server installation (0.5 to 0.6.4, /opt/gt-log; or
+# /opt/gt-obs from before 0.5) is not upgraded in place: it is found here and migrated once, see migrate_legacy.
 resolve_names() {
-  if [[ -z "$INSTALL_DIR" ]]; then
-    if [[ -d /opt/gt-obs && ! -d /opt/gt-log ]]; then INSTALL_DIR=/opt/gt-obs; else INSTALL_DIR=/opt/gt-log; fi
-  fi
-  local saved=""
-  [[ -f "$INSTALL_DIR/.env" ]] && saved=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$INSTALL_DIR/.env" | tail -1)
-  if [[ -n "$saved" ]]; then STACK_NAME="$saved"
-  elif [[ -f "$INSTALL_DIR/.env" || "$INSTALL_DIR" == /opt/gt-obs || -e /var/lib/gt-obs/pgdata.img ]]; then STACK_NAME=gt-obs
-  else STACK_NAME=gt-log; fi
-  [[ "$STACK_NAME" == gt-obs ]] && info "Existing installation from before the rename: keeping the names gt-obs and $INSTALL_DIR"
+  [[ -n "$INSTALL_DIR" ]] || INSTALL_DIR=/opt/gt-edge-em
+  STACK_NAME=gt-edge-em
+  LEGACY_DIR=""
+  if [[ -n "$MIGRATE_FROM" ]]; then LEGACY_DIR="${MIGRATE_FROM%/}"
+  elif [[ ! -f "$INSTALL_DIR/.env" ]]; then local d; for d in /opt/gt-log /opt/gt-obs; do [[ -f "$d/.env" && -f "$d/docker-compose.yml" ]] && { LEGACY_DIR="$d"; break; }; done; fi
   return 0
 }
 
 # ---------- checks ----------
 check_root() { [[ $EUID -eq 0 ]] || die "Please run as root: sudo $0"; }
 check_os() {
+  if [[ "$OS" == Darwin ]]; then
+    local v; v=$(sw_vers -productVersion 2>/dev/null || echo 0)
+    [[ "${v%%.*}" -ge 13 ]] 2>/dev/null && ok "Operating system: macOS $v" || warn "Tested on macOS 13 and newer; found macOS $v. Continuing."
+    case "$(uname -m)" in arm64) ok "Architecture: Apple Silicon (arm64)" ;; x86_64) ok "Architecture: Intel (x86_64)" ;; *) die "Unsupported architecture $(uname -m)" ;; esac
+    [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] || die "On macOS run this with sudo from your own account (Docker and Homebrew run as you): sudo $0"
+    return 0
+  fi
   [[ -f /etc/os-release ]] || die "Cannot detect the operating system"
   . /etc/os-release
   case "$ID" in ubuntu|debian) ok "Operating system: $PRETTY_NAME" ;; *) warn "Tested on Ubuntu and Debian; found $PRETTY_NAME. Continuing." ;; esac
@@ -114,32 +141,52 @@ check_os() {
 }
 check_resources() {
   local ram_gb disk_gb
-  ram_gb=$(awk '/MemTotal/ {printf "%d", $2/1024/1024}' /proc/meminfo)
-  disk_gb=$(df -BG --output=avail "$(dirname "$INSTALL_DIR")" | tail -1 | tr -dc '0-9')
+  local parent; parent="$(dirname "$INSTALL_DIR")"; [[ -d "$parent" ]] || parent=/
+  if [[ "$OS" == Darwin ]]; then
+    ram_gb=$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))
+    disk_gb=$(df -g "$parent" | awk 'NR==2 {print $4}')
+  else
+    ram_gb=$(awk '/MemTotal/ {printf "%d", $2/1024/1024}' /proc/meminfo)
+    disk_gb=$(df -BG --output=avail "$parent" | tail -1 | tr -dc '0-9')
+  fi
   [[ ${ram_gb:-0} -ge $MIN_RAM_GB ]] && ok "Memory: ${ram_gb} GB" || warn "Memory: ${ram_gb} GB (recommended ${MIN_RAM_GB} GB+)"
   [[ ${disk_gb:-0} -ge $MIN_DISK_GB ]] && ok "Free disk: ${disk_gb} GB" || die "Free disk: ${disk_gb} GB (need ${MIN_DISK_GB} GB+)"
 }
 
-# 0.6.4: the Deployment country lock binds the server to this host by its machine ID (/etc/machine-id, mounted read-only
-# into the app container). Make sure the host has one.
+# 0.6.4: the Deployment country lock binds the server to this host by its machine ID, mounted read-only into the app
+# container. Linux: /etc/machine-id. macOS (0.6.5): the hardware IOPlatformUUID, which the installer copies into a
+# root-owned file the container can read (Docker on a Mac cannot mount /etc); --validate compares it with the hardware.
+mac_platform_uuid() { ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'"' '/IOPlatformUUID/ {print $4; exit}'; }
+HOST_ID_FILE=/etc/machine-id
 check_machine_id() {
+  if [[ "$OS" == Darwin ]]; then
+    local u; u=$(mac_platform_uuid); [[ "$u" =~ ^[0-9A-Fa-f-]{36}$ ]] || die "Could not read this Mac's hardware UUID (ioreg IOPlatformUUID)"
+    HOST_ID_FILE="$INSTALL_DIR/host/machine-id"; ok "Hardware UUID present (used to bind the server to this Mac)"; return 0
+  fi
   if [[ -s /etc/machine-id ]]; then ok "Host machine ID present (used to bind the server to this host)"; return 0; fi
   if command -v systemd-machine-id-setup >/dev/null 2>&1; then systemd-machine-id-setup >/dev/null 2>&1 || true; fi
   if [[ ! -s /etc/machine-id ]] && command -v dbus-uuidgen >/dev/null 2>&1; then dbus-uuidgen > /etc/machine-id 2>/dev/null || true; fi
   [[ -s /etc/machine-id ]] && ok "Host machine ID created" || die "This host has no /etc/machine-id. Create one with: sudo systemd-machine-id-setup"
+}
+write_mac_host_id() {
+  [[ "$OS" == Darwin ]] || return 0
+  mkdir -p "$INSTALL_DIR/host"; ( umask 022; printf '%s\n' "$(mac_platform_uuid)" > "$INSTALL_DIR/host/machine-id" )
+  chown -R root:wheel "$INSTALL_DIR/host"; chmod 755 "$INSTALL_DIR/host"; chmod 644 "$INSTALL_DIR/host/machine-id"
 }
 
 # The embedded DuckDB engine (streaming to object storage, archive reads) needs an x86-64 CPU with AVX2. On a CPU that
 # does not report it, the engine crashes with "Illegal instruction" (exit code 132). Virtual machines often hide AVX2
 # behind a generic CPU type, so say so up front, before anything is installed. (0.6.1)
 check_cpu() {
-  [[ "$(uname -m)" == "x86_64" ]] || return 0
-  local flags; flags=$(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null || true)
+  [[ "$(uname -m)" == "x86_64" ]] || return 0      # arm64 (Apple Silicon, Linux arm64) builds of DuckDB need no AVX2
+  local flags
+  if [[ "$OS" == Darwin ]]; then flags=$(sysctl -n machdep.cpu.leaf7_features machdep.cpu.features 2>/dev/null | tr 'A-Z' 'a-z' | tr '\n' ' ' || true)
+  else flags=$(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null || true); fi
   [[ -n "$flags" ]] || { warn "Could not read the CPU features; continuing"; return 0; }
   if [[ " $flags " == *" avx2 "* ]]; then ok "CPU supports AVX2"; return 0; fi
   NO_AVX2=true
   echo ""; err "This machine's CPU does not report AVX2."
-  echo "  GT Log Server's streaming and archive engine (DuckDB) needs it, and would stop with 'Illegal instruction' (exit code 132)."
+  echo "  ${PRODUCT_NAME}'s streaming and archive engine (DuckDB) needs it, and would stop with 'Illegal instruction' (exit code 132)."
   echo "  This is almost always a virtual machine whose CPU type hides it. To fix it:"
   echo "    Proxmox:        VM > Hardware > Processors > Type: host   (then stop and start the VM)"
   echo "    KVM / libvirt:  CPU mode host-passthrough"
@@ -155,6 +202,7 @@ check_cpu() {
 
 # ---------- dependencies ----------
 install_deps() {
+  if [[ "$OS" == Darwin ]]; then install_deps_mac; return; fi
   info "Installing tools (curl, openssl, jq, git, cryptsetup)"
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates openssl jq git cryptsetup >/dev/null
@@ -168,10 +216,75 @@ install_deps() {
   ok "Docker installed"
 }
 
+# ---------- macOS (0.6.5) ----------
+# Docker on a Mac runs inside a small Linux VM (Docker Desktop, OrbStack or Colima) that belongs to the signed-in user,
+# so docker and brew run as that user ($SUDO_USER), never as root. The server itself is the same Linux image as on a
+# Linux host (linux/arm64 on Apple Silicon, linux/amd64 on Intel), DuckDB included.
+as_user() { sudo -u "$SUDO_USER" -H "$@"; }
+brew_bin() { local b; for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [[ -x "$b" ]] && { echo "$b"; return 0; }; done; return 1; }
+user_path() { echo "/opt/homebrew/bin:/usr/local/bin:/Applications/Docker.app/Contents/Resources/bin:/Applications/OrbStack.app/Contents/MacOS/xbin:$HOME_U/.orbstack/bin:/usr/bin:/bin:/usr/sbin:/sbin"; }
+HOME_U=""
+docker() {
+  if [[ "$OS" == Darwin && $EUID -eq 0 ]]; then as_user env PATH="$(user_path)" docker "$@"; else command docker "$@"; fi
+}
+install_deps_mac() {
+  HOME_U=$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}'); HOME_U="${HOME_U:-/Users/$SUDO_USER}"
+  local brew; brew=$(brew_bin) || die "Homebrew is needed on macOS. Install it from https://brew.sh (as yourself, not with sudo), then run this again."
+  info "Installing tools with Homebrew (jq, openssl@3, git)"
+  as_user "$brew" install -q jq openssl@3 git >/dev/null || die "Homebrew could not install jq, openssl@3 and git"
+  local ossl; ossl="$(as_user "$brew" --prefix openssl@3)/bin"; PATH="$ossl:$(dirname "$brew"):$PATH"; export PATH
+  ok "Tools installed ($(openssl version | cut -d' ' -f1-2))"
+  if docker compose version >/dev/null 2>&1 && docker info >/dev/null 2>&1; then ok "Docker is running ($(docker --version | cut -d, -f1))"; return; fi
+  $SKIP_DOCKER_INSTALL && die "Docker is not running and --skip-docker-install was given. Start Docker Desktop, OrbStack or Colima and run this again."
+  local pick="${OBS_MAC_DOCKER:-}"
+  if [[ -z "$pick" ]]; then
+    if [[ -d /Applications/Docker.app ]]; then pick=docker-desktop
+    elif [[ -d /Applications/OrbStack.app ]]; then pick=orbstack
+    elif $UNATTENDED; then pick=colima
+    else
+      echo "Docker is needed. Which one should be installed with Homebrew?"
+      echo "  1) Colima (free, command line, starts at boot with this server; recommended for a server Mac)"
+      echo "  2) OrbStack"
+      echo "  3) Docker Desktop (needs a Docker subscription for larger companies)"
+      ask "Choose" "1"; case "$REPLY" in 2) pick=orbstack ;; 3) pick=docker-desktop ;; *) pick=colima ;; esac
+    fi
+  fi
+  case "$pick" in
+    colima)
+      as_user "$brew" install -q colima docker docker-compose >/dev/null || die "Homebrew could not install Colima"
+      mkdir -p "$HOME_U/.docker"; chown "$SUDO_USER" "$HOME_U/.docker"
+      as_user bash -c "cd ~ && f=.docker/config.json && { [[ -s \$f ]] || echo '{}' > \$f; } && jq --arg d \"$(as_user "$brew" --prefix)/lib/docker/cli-plugins\" '.cliPluginsExtraDirs = ((.cliPluginsExtraDirs // []) + [\$d] | unique)' \$f > \$f.tmp && mv \$f.tmp \$f"
+      info "Starting Colima (sharing $INSTALL_DIR with the Docker VM)"
+      as_user env PATH="$(user_path)" colima start --cpu 2 --memory 4 --mount "$INSTALL_DIR:w" --mount "$HOME_U:w" >/dev/null 2>&1 || die "Colima did not start. Try: colima start --mount $INSTALL_DIR:w" ;;
+    orbstack) [[ -d /Applications/OrbStack.app ]] || as_user "$brew" install -q --cask orbstack >/dev/null || die "Homebrew could not install OrbStack"
+      as_user open -a OrbStack || true ;;
+    docker-desktop) [[ -d /Applications/Docker.app ]] || as_user "$brew" install -q --cask docker >/dev/null || die "Homebrew could not install Docker Desktop"
+      as_user open -a Docker || true ;;
+    *) die "OBS_MAC_DOCKER must be colima, orbstack or docker-desktop" ;;
+  esac
+  info "Waiting for Docker to start (up to 3 minutes; accept any first-start prompt it shows)"
+  local i; for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 3; done
+  docker info >/dev/null 2>&1 || die "Docker did not start. Open it once, finish its setup, and run this installer again."
+  docker compose version >/dev/null 2>&1 || die "Docker is running but 'docker compose' is missing"
+  ok "Docker is running ($pick)"
+}
+# Docker Desktop only shares some folders with its VM (/Users, /Volumes, /private, /tmp by default). Check that the
+# installation folder can be mounted before starting anything.
+check_mac_file_sharing() {
+  [[ "$OS" == Darwin ]] || return 0
+  if docker run --rm -v "$INSTALL_DIR/host:/x:ro" --entrypoint /bin/sh postgres:17 -c 'test -s /x/machine-id' >/dev/null 2>&1; then ok "Docker can read $INSTALL_DIR"; return 0; fi
+  err "Docker cannot read $INSTALL_DIR."
+  echo "  Docker Desktop: Settings > Resources > File sharing > add $INSTALL_DIR, Apply and restart."
+  echo "  Colima:         colima stop && colima start --mount $INSTALL_DIR:w"
+  echo "  OrbStack shares every folder; restart OrbStack if you see this."
+  die "Share $INSTALL_DIR with Docker and run this installer again."
+}
+
 # ---------- files ----------
 place_files() {
   local here; here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   mkdir -p "$INSTALL_DIR"
+  unlock_code_files
   if [[ -f "$here/docker-compose.yml" && -f "$here/package.json" ]]; then
     if [[ "$here" != "$INSTALL_DIR" ]]; then
       info "Copying server files to $INSTALL_DIR"
@@ -186,7 +299,33 @@ place_files() {
   # Host side: only root can enter secrets/. Inside the containers the files must be readable by the
   # postgres (uid 999) and node (uid 1000) users, so the files themselves are 644 behind a 700 directory.
   chmod 700 "$INSTALL_DIR/secrets"
+  # macOS: Docker runs as the signed-in user, so that user owns the data folders (secrets stay 700, files 600/644)
+  if [[ "$OS" == Darwin ]]; then chown -R "$SUDO_USER" "$INSTALL_DIR/secrets" "$INSTALL_DIR/certs"; fi
+  write_mac_host_id
   ok "Files in place"
+}
+
+# ---------- tamper hardening of the installed code (0.6.5) ----------
+# The code is owned by root and read-only; on Linux it is also marked immutable (chattr +i) where the file system allows,
+# so even root has to remove that flag on purpose before changing a file. This installer removes and restores the flag
+# around an upgrade. Secrets, certificates, settings and data stay writable. Every release also carries a signed list
+# of file hashes that the server checks at start and every few minutes (docs/TAMPER.md).
+CODE_PATHS=(src public migrations scripts client deploy release Dockerfile docker-compose.yml docker-compose.macos.yml package.json package-lock.json .env.example install-gt-edge-endpoint-manager.sh)
+unlock_code_files() {
+  [[ "$OS" == Linux ]] && command -v chattr >/dev/null 2>&1 || return 0
+  local p; for p in "${CODE_PATHS[@]}"; do [[ -e "$INSTALL_DIR/$p" ]] && chattr -R -i "$INSTALL_DIR/$p" 2>/dev/null; done; return 0
+}
+lock_code_files() {
+  local p n=0 grp=root; [[ "$OS" == Darwin ]] && grp=wheel
+  for p in "${CODE_PATHS[@]}"; do
+    [[ -e "$INSTALL_DIR/$p" ]] || continue
+    chown -R "root:$grp" "$INSTALL_DIR/$p"; chmod -R a+rX,a-w "$INSTALL_DIR/$p"
+  done
+  chmod a+x "$INSTALL_DIR/install-gt-edge-endpoint-manager.sh" 2>/dev/null || true
+  if [[ "$OS" == Linux ]] && command -v chattr >/dev/null 2>&1; then
+    for p in "${CODE_PATHS[@]}"; do [[ -e "$INSTALL_DIR/$p" ]] && chattr -R +i "$INSTALL_DIR/$p" 2>/dev/null && n=$((n+1)); done
+  fi
+  if [[ $n -gt 0 ]]; then ok "Installed code is read-only and immutable (chattr +i)"; else ok "Installed code is owned by root and read-only"; fi
 }
 
 rand() { openssl rand -base64 "$1" | tr -d '\n/+=' | cut -c1-"$2"; }
@@ -211,18 +350,27 @@ gen_secrets() {
 gen_db_certs() {
   local d="$INSTALL_DIR/certs/db"
   [[ -s "$d/server.crt" ]] && { ok "Database TLS certificate already present"; return; }
-  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=GT Log Server DB CA" -keyout "$d/ca.key" -out "$d/ca.crt" 2>/dev/null
+  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=GT Edge Endpoint Manager DB CA" -keyout "$d/ca.key" -out "$d/ca.crt" 2>/dev/null
   openssl req -newkey rsa:3072 -nodes -subj "/CN=db" -keyout "$d/server.key" -out "$d/server.csr" 2>/dev/null
   printf 'subjectAltName=DNS:db\nextendedKeyUsage=serverAuth\n' > "$d/ext.cnf"
   openssl x509 -req -in "$d/server.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -days 3650 -extfile "$d/ext.cnf" -out "$d/server.crt" 2>/dev/null
   rm -f "$d/server.csr" "$d/ext.cnf"; mv "$d/ca.key" "$INSTALL_DIR/secrets/db-ca.key"; chmod 600 "$INSTALL_DIR/secrets/db-ca.key"
-  chown 999:999 "$d/server.key"; chmod 600 "$d/server.key"; chmod 644 "$d/server.crt" "$d/ca.crt"
+  if [[ "$OS" == Darwin ]]; then chown -R "$SUDO_USER" "$d" "$INSTALL_DIR/secrets/db-ca.key"; chmod 600 "$d/server.key"   # copied in for postgres by docker-compose.macos.yml
+  else chown 999:999 "$d/server.key"; chmod 600 "$d/server.key"; fi
+  chmod 644 "$d/server.crt" "$d/ca.crt"
   ok "Database TLS certificate created (TLS 1.3, verified by the app)"
 }
 
 # ---------- encryption at rest: LUKS volume for PostgreSQL ----------
 setup_encrypted_volume() {
   local choice="${OBS_ENCRYPT_VOLUME:-}"
+  if [[ "$OS" == Darwin ]]; then
+    echo ""; info "Encryption at rest"
+    echo "  Record contents are always encrypted by the server (AES-256-GCM). On a Mac the database disk is protected by FileVault"
+    echo "  (there is no LUKS volume on macOS)."
+    if fdesetup status 2>/dev/null | grep -q "FileVault is On"; then ok "FileVault is on"; else warn "FileVault is off: turn it on in System Settings > Privacy & Security > FileVault"; fi
+    return 0
+  fi
   echo ""; info "Encryption at rest"
   echo "  Record contents are always encrypted by the server (AES-256-GCM)."
   echo "  You can also put the whole database on an encrypted disk volume (LUKS2)."
@@ -323,7 +471,7 @@ setup_cloudflare() {
   local target="$tid.cfargotunnel.com" rec
   r=$(cf GET "/zones/$CF_ZONE_ID/dns_records?name=$OBS_HOSTNAME")
   rec=$(jq -r '.result[0].id // empty' <<<"$r")
-  local dns; dns=$(jq -nc --arg n "$OBS_HOSTNAME" --arg c "$target" '{type:"CNAME", name:$n, content:$c, proxied:true, comment:"GT Log Server"}')
+  local dns; dns=$(jq -nc --arg n "$OBS_HOSTNAME" --arg c "$target" '{type:"CNAME", name:$n, content:$c, proxied:true, comment:"GT Edge Endpoint Manager"}')
   if [[ -n "$rec" ]]; then r=$(cf PUT "/zones/$CF_ZONE_ID/dns_records/$rec" "$dns"); else r=$(cf POST "/zones/$CF_ZONE_ID/dns_records" "$dns"); fi
   cf_ok "$r" || die "Could not create the DNS record: $(cf_errors "$r")"
   ok "DNS record $OBS_HOSTNAME -> tunnel"
@@ -355,9 +503,11 @@ setup_cloudflare() {
 }
 
 # ---------- IP / LAN mode ----------
+local_ip() { if [[ "$OS" == Darwin ]]; then ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true; else hostname -I 2>/dev/null | awk '{print $1}'; fi; }
+now_iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 setup_ip_mode() {
   echo ""; info "IP address / LAN mode (HTTPS with TLS 1.3, served directly)"
-  local ip="${OBS_IP:-}"; [[ -n "$ip" ]] || { ask "IP address or DNS name Desktop apps will use" "$(hostname -I 2>/dev/null | awk '{print $1}')"; ip="$REPLY"; }
+  local ip="${OBS_IP:-}"; [[ -n "$ip" ]] || { ask "IP address or DNS name Desktop apps will use" "$(local_ip)"; ip="$REPLY"; }
   local d="$INSTALL_DIR/certs/https"
   if [[ -n "${OBS_TLS_CERT_SRC:-}" ]] || ( ! $UNATTENDED && yesno "Do you have your own TLS certificate for $ip?" "n" ); then
     local c="${OBS_TLS_CERT_SRC:-}" k="${OBS_TLS_KEY_SRC:-}"
@@ -427,16 +577,22 @@ write_env() {
   local env="$INSTALL_DIR/.env"
   [[ -f "$env" ]] && cp "$env" "$env.bak.$(date +%s)"
   cp "$INSTALL_DIR/.env.example" "$env"
-  sed -i "s#^OBS_PUBLIC_URL=.*#OBS_PUBLIC_URL=$PUBLIC_URL#; s#^OBS_TRUST_PROXY=.*#OBS_TRUST_PROXY=$TRUST_PROXY#" "$env"
+  sed -i.tmp "s#^OBS_PUBLIC_URL=.*#OBS_PUBLIC_URL=$PUBLIC_URL#; s#^OBS_TRUST_PROXY=.*#OBS_TRUST_PROXY=$TRUST_PROXY#" "$env" && rm -f "$env.tmp"
   {
-    echo ""; echo "# written by install.sh $(date -Iseconds)"
+    echo ""; echo "# written by install-gt-edge-endpoint-manager.sh $INSTALLER_VERSION $(now_iso)"
     echo "COMPOSE_PROJECT_NAME=$STACK_NAME"
+    # host binding: the file with this host's identity, mounted read-only into the app container
+    echo "OBS_HOST_MACHINE_ID=$HOST_ID_FILE"
+    [[ "$OS" == Darwin ]] && echo "COMPOSE_FILE=docker-compose.yml:docker-compose.macos.yml"
+    # a migrated GT Log Server installation keeps its database volume (see migrate_legacy)
+    [[ -n "${KEEP_PG_VOLUME:-}" ]] && echo "OBS_PG_VOLUME=$KEEP_PG_VOLUME"
+    [[ -n "${KEEP_DREMIO_VOLUME:-}" ]] && echo "OBS_DREMIO_VOLUME=$KEEP_DREMIO_VOLUME"
     echo "OBS_BIND=$BIND"
     [[ -n "${OBS_PGDATA:-}" ]] && echo "OBS_PGDATA=$OBS_PGDATA"
     if [[ "$MODE" == "ip" ]]; then echo "OBS_TLS_CERT=/https/server.crt"; echo "OBS_TLS_KEY=/https/server.key"; fi
     if [[ ${#BACKUP_ENV[@]} -gt 0 ]]; then printf '%s\n' "${BACKUP_ENV[@]}"; fi
   } >> "$env"
-  chmod 600 "$env"
+  chmod 600 "$env"; [[ "$OS" == Darwin ]] && chown "$SUDO_USER" "$env"
   ok "Settings written to $env"
 }
 
@@ -479,51 +635,105 @@ wait_healthy() {
   echo "  Container status:"; docker compose "${profile[@]}" ps 2>&1 | sed 's/^/    /' || true
   echo "  Last log lines:"; docker compose "${profile[@]}" logs --tail 50 app db 2>&1 | sed 's/^/    /' || true
   echo ""
+  [[ "${WAIT_NO_DIE:-false}" == true ]] && return 1
   die "Install stopped. If the log above shows the server listening, run: curl -k $scheme://127.0.0.1:$port/healthz"
 }
 
 create_systemd_service() {
-  # the unit was called gt-obs.service before the rename; replace it so the stack is not started twice
-  if [[ -f /etc/systemd/system/gt-obs.service ]]; then
-    systemctl disable gt-obs.service >/dev/null 2>&1 || true; rm -f /etc/systemd/system/gt-obs.service; info "Replaced gt-obs.service with gt-log.service"
-  fi
-  cat > /etc/systemd/system/gt-log.service <<UNIT
+  if [[ "$OS" == Darwin ]]; then create_launchd_service; install_host_command; return; fi
+  local prof=""; [[ "$MODE" == "cloudflare" ]] && prof="--profile cloudflare"
+  # Hardened unit (0.6.5): the unit only drives docker compose; it cannot gain privileges and sees the file system
+  # read-only except the installation folder. The containers have their own hardening (docker-compose.yml).
+  cat > "$SYSTEMD_DIR/$SERVICE_NAME.service" <<UNIT
 [Unit]
-Description=GT Log Server
+Description=$PRODUCT_NAME
 Requires=docker.service
 After=docker.service network-online.target
+Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=$INSTALL_DIR
-ExecStart=/usr/bin/docker compose $( [[ "$MODE" == "cloudflare" ]] && echo "--profile cloudflare" ) up -d
-ExecStop=/usr/bin/docker compose $( [[ "$MODE" == "cloudflare" ]] && echo "--profile cloudflare" ) down
+ExecStart=/usr/bin/docker compose $prof up -d
+ExecStop=/usr/bin/docker compose $prof down
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$INSTALL_DIR -/root/.docker
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
 [Install]
 WantedBy=multi-user.target
 UNIT
-  systemctl daemon-reload; systemctl enable gt-log.service >/dev/null 2>&1
-  ok "Starts automatically at boot (gt-log.service)"
+  chmod 644 "$SYSTEMD_DIR/$SERVICE_NAME.service"
+  systemctl daemon-reload; systemctl enable "$SERVICE_NAME.service" >/dev/null 2>&1
+  ok "Starts automatically at boot ($SERVICE_NAME.service, hardened)"
+  install_host_command
+}
+
+# macOS: a launchd daemon that starts the stack at boot as the Docker user, once Docker (or Colima) is up.
+create_launchd_service() {
+  local plist="$LAUNCHD_DIR/$LAUNCHD_LABEL.plist" log="$MAC_LOG_DIR"
+  mkdir -p "$log"; chown "$SUDO_USER" "$log"
+  cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LAUNCHD_LABEL</string>
+  <key>UserName</key><string>$SUDO_USER</string>
+  <key>WorkingDirectory</key><string>$INSTALL_DIR</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$INSTALL_DIR/deploy/macos-start.sh</string><string>$MODE</string></array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>$(user_path)</string><key>HOME</key><string>$HOME_U</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$log/start.log</string>
+  <key>StandardErrorPath</key><string>$log/start.log</string>
+</dict></plist>
+PLIST
+  chown root:wheel "$plist"; chmod 644 "$plist"
+  launchctl bootout system "$plist" >/dev/null 2>&1 || true
+  launchctl bootstrap system "$plist" >/dev/null 2>&1 || launchctl load -w "$plist" >/dev/null 2>&1 || warn "Could not load $plist; it loads at the next boot"
+  ok "Starts automatically at boot (launchd $LAUNCHD_LABEL; log in $log)"
+}
+
+# sudo gt-edge-em <command>: the admin command line inside the app container (deployment, verify, list-users, ...)
+install_host_command() {
+  mkdir -p "$(dirname "$HOST_CMD")"
+  cat > "$HOST_CMD" <<CMD
+#!/usr/bin/env bash
+# $PRODUCT_NAME admin command line (written by install-gt-edge-endpoint-manager.sh). Usage: sudo gt-edge-em <command>
+set -euo pipefail
+cd "$INSTALL_DIR"
+if [[ "\$(uname -s)" == Darwin && \$EUID -eq 0 ]]; then exec sudo -u "${SUDO_USER:-root}" -H env PATH="$(user_path)" docker compose exec -T app node src/cli.js "\$@"; fi
+exec docker compose exec -T app node src/cli.js "\$@"
+CMD
+  chmod 755 "$HOST_CMD"; chown root "$HOST_CMD" 2>/dev/null || true
+  ok "Admin command: sudo gt-edge-em <command>"
 }
 
 show_result() {
   echo ""; echo -e "${GREEN}================================================================${NC}"
-  echo -e "${GREEN}  GT Log Server is running${NC}"
+  echo -e "${GREEN}  GT Edge Endpoint Manager is running${NC}"
   echo -e "${GREEN}================================================================${NC}"
   echo ""
   echo "  Web console and Desktop address:  $PUBLIC_URL"
   echo "  Desktop apps send to:             $PUBLIC_URL/v1/ingest  (HTTPS, TLS 1.3)"
   show_cert
-  echo "  Easiest way to connect a Desktop app: console, Connect Desktop, Create Desktop config (or sudo ./install.sh --desktop-config)"
+  echo "  Easiest way to connect a Desktop app: console, Connect Desktop, Create Desktop config (or sudo ./install-gt-edge-endpoint-manager.sh --desktop-config)"
   echo ""
   if [[ "${ADMIN_SHOWN:-false}" == "true" ]]; then
     echo "  Next step: open $PUBLIC_URL and sign in as ${ADMIN_EMAIL:-the super admin} with the password shown above (shown once; scroll up)."
-    echo "  Lost it? sudo ./install.sh --reset-admin"
+    echo "  Lost it? sudo ./install-gt-edge-endpoint-manager.sh --reset-admin"
   else
-    echo "  Next step: open $PUBLIC_URL and sign in with your super admin account (new password: sudo ./install.sh --reset-admin)."
+    echo "  Next step: open $PUBLIC_URL and sign in with your super admin account (new password: sudo ./install-gt-edge-endpoint-manager.sh --reset-admin)."
   fi
   echo "  The setup guide then walks you through object storage (with a connection test), streaming, encryption, backups,"
-  echo "  more users, single sign-on and your first Desktop API key. Add users in Settings, or: sudo ./install.sh --add-user"
-  echo "  Check everything any time:  sudo ./install.sh --validate"
+  echo "  more users, single sign-on and your first Desktop API key. Add users in Settings, or: sudo ./install-gt-edge-endpoint-manager.sh --add-user"
+  echo "  Check everything any time:  sudo ./install-gt-edge-endpoint-manager.sh --validate"
   echo ""
   echo "  Break-glass sign-in with the setup token (kept for emergencies): sudo cat $INSTALL_DIR/secrets/obs_admin_token"
   echo "  Restore from backup: docs/BACKUP.md"
@@ -538,9 +748,9 @@ show_result() {
 
 
 # ---------- an installation that already exists: validate, super admin, users (0.6.2) ----------
-# Reads what install.sh wrote to .env so these actions work any time after the install.
+# Reads what the installer wrote to .env so these actions work any time after the install.
 load_install() {
-  [[ -f "$INSTALL_DIR/.env" && -f "$INSTALL_DIR/docker-compose.yml" ]] || die "No installation found in $INSTALL_DIR. Run: sudo ./install.sh"
+  [[ -f "$INSTALL_DIR/.env" && -f "$INSTALL_DIR/docker-compose.yml" ]] || die "No installation found in $INSTALL_DIR. Run: sudo ./install-gt-edge-endpoint-manager.sh"
   local u; u=$(cat "$INSTALL_DIR/.env" "$INSTALL_DIR/secrets/sso.env" 2>/dev/null | sed -n 's/^OBS_PUBLIC_URL=//p' | tail -1 || true); [[ -n "$u" ]] && PUBLIC_URL="$u"
   [[ -e "$INSTALL_DIR/secrets/oidc_client_secret" ]] || write_secret oidc_client_secret ""
   if grep -q '^OBS_TLS_CERT=' "$INSTALL_DIR/.env"; then MODE=ip; else MODE=cloudflare; fi
@@ -555,11 +765,34 @@ v_pass() { VAL_PASS=$((VAL_PASS+1)); echo -e "  ${GREEN}PASS${NC}  $1"; }
 v_fail() { VAL_FAIL=$((VAL_FAIL+1)); echo -e "  ${RED}FAIL${NC}  $1"; [[ -n "${2:-}" ]] && echo -e "        $2"; return 0; }
 v_warn() { VAL_WARN=$((VAL_WARN+1)); echo -e "  ${YELLOW}NOTE${NC}  $1"; }
 
-# Checks the installation end to end and can be rerun at any time: sudo ./install.sh --validate
+sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+validate_integrity() {
+  local out st m="$INSTALL_DIR/release/manifest.json" f want have bad=""
+  out=$(dc exec -T app node scripts/release-manifest.js verify 2>/dev/null || true); st=$(jq -r '.state // empty' <<<"$out" 2>/dev/null || true)
+  case "$st" in
+    verified) v_pass "Code integrity verified: release $(jq -r .version <<<"$out"), $(jq -r .files <<<"$out") files, signed by GT Edge release key $(jq -r .signer <<<"$out")" ;;
+    unsigned) v_warn "Code integrity cannot be verified: $(jq -r .reason <<<"$out")" ;;
+    tampered) v_fail "TAMPERING DETECTED in the server code: $(jq -r .reason <<<"$out")" "Files: $(jq -r '[.changed[], .missing[], .added[]] | join(", ")' <<<"$out" | cut -c1-300). Reinstall from a signed release." ;;
+    *) v_fail "Could not run the code integrity check" "$(echo "$out" | head -2)" ;;
+  esac
+  if [[ "$st" == verified && -s "$m" ]]; then
+    while IFS=$'\t' read -r f want; do
+      [[ -n "$f" ]] || continue
+      have=$(sha256_of "$INSTALL_DIR/$f" 2>/dev/null || echo missing); [[ "$have" == "$want" ]] || bad="$bad $f"
+    done < <(jq -r '.files | to_entries[] | select(.key | test("^(Dockerfile|docker-compose[^/]*\\.yml|install-gt-edge-endpoint-manager\\.sh|deploy/)")) | "\(.key)\t\(.value)"' "$m")
+    if [[ -z "$bad" ]]; then v_pass "Installer and container definitions match the signed release"; else v_fail "Changed on this host:$bad" "Reinstall from a signed release"; fi
+  fi
+  if [[ "$OS" == Linux ]] && command -v lsattr >/dev/null 2>&1; then
+    if lsattr -d "$INSTALL_DIR/src" 2>/dev/null | cut -d' ' -f1 | grep -q i; then v_pass "Installed code is immutable (chattr +i)"; else v_warn "Installed code is not marked immutable (file system without chattr support, or changed by hand)"; fi
+  fi
+  return 0
+}
+
+# Checks the installation end to end and can be rerun at any time: sudo ./install-gt-edge-endpoint-manager.sh --validate
 # Exit code 0 when nothing failed. Prints no secrets.
 validate_install() {
   VAL_PASS=0; VAL_FAIL=0; VAL_WARN=0
-  echo ""; echo -e "${BLUE}Validating GT Log Server ($INSTALL_DIR, ${MODE} mode, $PUBLIC_URL)${NC}"; echo ""
+  echo ""; echo -e "${BLUE}Validating GT Edge Endpoint Manager ($INSTALL_DIR, ${MODE} mode, $PUBLIC_URL)${NC}"; echo ""
   local out code
   # 1 containers
   if [[ -n "$(dc ps --status running -q app 2>/dev/null)" ]]; then v_pass "App container is running"; else v_fail "App container is not running" "Look at: cd $INSTALL_DIR && docker compose logs --tail 50 app"; fi
@@ -613,7 +846,7 @@ validate_install() {
   if [[ -z "$miss" ]]; then v_pass "Secrets present (database password, setup token, encryption keys)"; else v_fail "Missing secret files:$miss" "$INSTALL_DIR/secrets"; fi
   if out=$(dc exec -T app node src/cli.js list-users 2>&1); then
     if grep -Eq $'\tadmin\tactive\tpassword\t' <<<"$out"; then v_pass "A super admin account exists ($(grep -Ec $'\tactive\t' <<<"$out") active user(s) in total)"
-    else v_fail "No active super admin with a password" "Run: sudo ./install.sh --reset-admin"; fi
+    else v_fail "No active super admin with a password" "Run: sudo ./install-gt-edge-endpoint-manager.sh --reset-admin"; fi
   else v_fail "Could not list users" "$out"; fi
   # 10 deployment country lock and host binding (0.6.4)
   if out=$(dc exec -T app node src/cli.js deployment 2>&1) && grep -q '"locked"' <<<"$out"; then
@@ -622,11 +855,14 @@ validate_install() {
       else v_fail "Deployment lock does not match this host or its signature" "The server refuses to run here. A server cannot be moved: install a new one and restore a backup into it."; fi
     else v_warn "Deployment country is not locked yet. Sign in to the console as the super admin and finish Settings, Deployment country."; fi
   else v_fail "Could not read the deployment lock" "$out"; fi
+  # 10b code integrity (0.6.5): the server checks its own files against the signed release manifest; this checks the
+  # installer and container definitions on the host against the same manifest, and the install folder's hardening
+  validate_integrity
   # 11 audit chain
   if out=$(dc exec -T app node src/cli.js verify 2>&1) && grep -q '"ok": true' <<<"$out"; then v_pass "Audit hash chain verifies ($(echo "$out" | sed -n 's/.*"checked": \([0-9]*\).*/\1/p') records)"; else v_fail "Audit hash chain check failed" "$(echo "$out" | head -3)"; fi
   echo ""
-  if [[ $VAL_FAIL -eq 0 ]]; then echo -e "${GREEN}All checks passed${NC} ($VAL_PASS passed, $VAL_WARN note(s)). Run again any time: sudo ./install.sh --validate"; return 0; fi
-  echo -e "${RED}$VAL_FAIL check(s) failed${NC} ($VAL_PASS passed). Fix the items above and run: sudo ./install.sh --validate"; return 1
+  if [[ $VAL_FAIL -eq 0 ]]; then echo -e "${GREEN}All checks passed${NC} ($VAL_PASS passed, $VAL_WARN note(s)). Run again any time: sudo ./install-gt-edge-endpoint-manager.sh --validate"; return 0; fi
+  echo -e "${RED}$VAL_FAIL check(s) failed${NC} ($VAL_PASS passed). Fix the items above and run: sudo ./install-gt-edge-endpoint-manager.sh --validate"; return 1
 }
 
 # Shows a one-time secret on this terminal only. It is written to /dev/tty, so it is not in a redirected install log or in
@@ -645,7 +881,7 @@ setup_admin() {  # setup_admin [reset-email]
     local existing; existing=$(dc exec -T app node src/cli.js list-users 2>/dev/null | awk -F'\t' '$2=="admin" && $3=="active" && $4=="password" {print $1; exit}' || true)
     if [[ -n "$existing" ]]; then email="$existing"; else
       echo ""; echo "  Super admin sign-in. Use the email you will sign in with; a real company address also lets single sign-on match it later."
-      ask "Super admin email" "admin@gt-log.local"; email="$REPLY"
+      ask "Super admin email" "admin@gt-edge-em.local"; email="$REPLY"
     fi
   fi
   if [[ "${ACTION:-}" == "reset-admin" ]]; then
@@ -654,7 +890,7 @@ setup_admin() {  # setup_admin [reset-email]
     out=$(dc exec -T app node src/cli.js ensure-admin "$email" 2>&1) || die "Could not create the super admin: $out"
   fi
   pw=$(sed -n 's/^PASSWORD //p' <<<"$out")
-  if [[ -z "$pw" ]]; then ok "Super admin already exists: $email (password unchanged). To set a new one: sudo ./install.sh --reset-admin"; ADMIN_SHOWN=false; return 0; fi
+  if [[ -z "$pw" ]]; then ok "Super admin already exists: $email (password unchanged). To set a new one: sudo ./install-gt-edge-endpoint-manager.sh --reset-admin"; ADMIN_SHOWN=false; return 0; fi
   ADMIN_SHOWN=true; ADMIN_EMAIL="$email"
   show_once "$(printf '\n  ================ SUPER ADMIN LOGIN (shown once) ================\n    Address:   %s\n    Username:  %s\n    Password:  %s\n    You will be asked to choose a new password at first sign-in.\n  ================================================================\n' "$PUBLIC_URL" "$email" "$pw")" "$pw"
   ok "Super admin ready: $email (the password is stored only as a hash in the database)"
@@ -688,7 +924,7 @@ desktop_config_cli() {
   [[ -n "$label" ]] || { ask "Who or which computer is the config for" ""; label="$REPLY"; }
   [[ -n "$label" ]] || die "A label is required"
   [[ "$days" =~ ^[0-9]+$ && $days -ge 1 && $days -le 30 ]] || die "Days must be 1 to 30"
-  pw="${GTLOG_CONFIG_PASSPHRASE:-}"
+  pw="${GTEM_CONFIG_PASSPHRASE:-}"
   if [[ -z "$pw" ]] && ! $UNATTENDED; then read -r -s -p "Passphrase (at least 12 characters; press Enter to generate one): " pw; echo ""; fi
   # the passphrase goes on stdin, never on a command line
   out=$(printf '%s' "$pw" | dc exec -T app node src/cli.js desktop-config "$label" "$days" --passphrase-stdin 2>&1) || die "Could not create the config: $out"
@@ -698,7 +934,7 @@ desktop_config_cli() {
   ok "Desktop config saved: $dir/$name (valid until $(jq -r .expires <<<"$out"), works once)"
   gen=$(jq -r '.passphrase // empty' <<<"$out")
   if [[ -n "$gen" ]]; then show_once "$(printf '\n  ================ DESKTOP CONFIG PASSPHRASE (shown once) ================\n    File:        %s\n    Passphrase:  %s\n    Send the file, and tell the passphrase separately (phone or in person).\n  =========================================================================\n' "$dir/$name" "$gen")" "$gen"; else echo "  Passphrase: the one you typed."; fi
-  echo "  In GT Edge Desktop: Observability, GT Log Server, Import config."
+  echo "  In GT Edge Desktop: Observability, GT Edge Endpoint Manager, Import config."
 }
 
 # Google Workspace (or other OpenID Connect) sign-in for the web console (0.6.3). Settings go to secrets/sso.env and the
@@ -747,7 +983,7 @@ configure_sso() {
   [[ "$domain" =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || die "\"$domain\" is not a domain"
   write_secret oidc_client_secret "$csec"; csec=""
   ( umask 077; {
-    echo "# written by install.sh --configure-sso $(date -Iseconds). The client secret is in secrets/oidc_client_secret."
+    echo "# written by install-gt-edge-endpoint-manager.sh --configure-sso $(now_iso). The client secret is in secrets/oidc_client_secret."
     echo "OBS_PUBLIC_URL=$url"
     echo "OBS_OIDC_ISSUER=$issuer"
     echo "OBS_OIDC_CLIENT_ID=$cid"
@@ -769,6 +1005,98 @@ configure_sso() {
   show_cert
 }
 
+# ---------- one-time migration from GT Log Server (0.6.5) ----------
+# No compatibility layer, but nobody is stranded. A GT Log Server installation (/opt/gt-log, or /opt/gt-obs from
+# before 0.5) is moved once: old service stopped, secrets / certificates / Desktop configs / settings moved, the same
+# database (volume or encrypted LUKS volume) reused, the Deployment country lock and host binding kept as they are (they
+# live in the database and the host's machine ID does not change), old service and command removed. A database dump is
+# taken first, and if the new service does not come up healthy everything is put back and the old one restarted.
+legacy_env() { sed -n "s/^$1=//p" "$LEGACY_DIR/.env" 2>/dev/null | tail -1; }
+migrate_legacy() {
+  local old="$LEGACY_DIR" old_stack ts dump moved=() x
+  [[ -f "$old/.env" && -f "$old/docker-compose.yml" ]] || die "No GT Log Server installation in $old"
+  [[ ! -f "$INSTALL_DIR/.env" ]] || die "$INSTALL_DIR already has an installation; nothing to migrate into"
+  old_stack=$(legacy_env COMPOSE_PROJECT_NAME); [[ -n "$old_stack" ]] || old_stack=gt-obs
+  ts=$(date +%Y%m%d-%H%M%S)
+  echo ""; info "GT Log Server installation found in $old (compose project $old_stack)"
+  echo "  It will be migrated once to $PRODUCT_NAME in $INSTALL_DIR:"
+  echo "    1. a database dump is saved to $MIGRATION_BACKUP_DIR (root only) as a safety copy"
+  echo "    2. the old service stops (your data stays where it is)"
+  echo "    3. secrets, certificates, Desktop configs and settings move to $INSTALL_DIR"
+  echo "    4. the new service starts on the same database: users, records, audit trail, keys, the Deployment country lock"
+  echo "       and the host binding are kept as they are"
+  echo "    5. the old service, its boot unit and the old code are removed (the old folder is kept as $old.migrated-$ts"
+  echo "       without secrets until you delete it)"
+  echo "  Paired GT Edge Desktop apps keep working: same address, same API keys, same certificate."
+  if ! $MIGRATE; then
+    $UNATTENDED && [[ ! "${OBS_MIGRATE:-}" =~ ^(yes|true|1)$ ]] && die "Unattended: add --migrate (or OBS_MIGRATE=yes) to migrate $old"
+    $UNATTENDED || yesno "Migrate now?" "y" || die "Not migrated. $PRODUCT_NAME does not install next to GT Log Server (both use port 8088); run again with --migrate when ready."
+  fi
+  check_root; check_os; check_resources; check_cpu; check_machine_id
+  [[ "$OS" == Darwin ]] && die "GT Log Server never ran on macOS; nothing to migrate"
+  command -v docker >/dev/null || die "Docker is not installed"
+  local prof=(--profile cloudflare --profile dremio)
+  # 0. what the old server says about its lock, to compare afterwards
+  local before=""; before=$( (cd "$old" && docker compose -p "$old_stack" exec -T app node src/cli.js deployment 2>/dev/null) | jq -c '{locked, country, mode, serverId, host}' 2>/dev/null || true)
+  [[ -n "$before" ]] && info "Deployment before: $before"
+  # 1. safety dump
+  mkdir -p "$MIGRATION_BACKUP_DIR"; chmod 700 "$MIGRATION_BACKUP_DIR"; dump="$MIGRATION_BACKUP_DIR/pre-migration-$ts.sql.gz"
+  if (cd "$old" && docker compose -p "$old_stack" exec -T db pg_dump -U obs -d obs) | gzip > "$dump" && [[ -s "$dump" ]]; then
+    chmod 600 "$dump"; ok "Database dump saved: $dump ($(du -h "$dump" | cut -f1); record contents in it stay encrypted)"
+  else rm -f "$dump"; yesno "The database dump failed (is the old server running?). Continue without it?" "n" || die "Stopped before changing anything"; fi
+  # 2. stop the old service; volumes are never removed
+  local unit; for unit in gt-log.service gt-obs.service; do systemctl disable --now "$unit" >/dev/null 2>&1 || true; done
+  (cd "$old" && docker compose -p "$old_stack" "${prof[@]}" down --remove-orphans >/dev/null 2>&1) || true
+  ok "Old service stopped"
+  # 3. new code, then move what belongs to this server
+  place_files
+  for x in secrets certs desktop-configs; do
+    [[ -e "$old/$x" ]] || continue
+    if [[ "$x" == secrets || "$x" == certs ]]; then rm -rf "${INSTALL_DIR:?}/$x"; fi
+    mv "$old/$x" "$INSTALL_DIR/$x"; moved+=("$x")
+  done
+  chmod 700 "$INSTALL_DIR/secrets"
+  KEEP_PG_VOLUME=""; KEEP_DREMIO_VOLUME=""
+  if [[ -z "$(legacy_env OBS_PGDATA)" ]]; then docker volume inspect "${old_stack}_pgdata" >/dev/null 2>&1 && KEEP_PG_VOLUME="${old_stack}_pgdata"; fi
+  docker volume inspect "${old_stack}_dremio" >/dev/null 2>&1 && KEEP_DREMIO_VOLUME="${old_stack}_dremio"
+  # settings: the old .env as it is, with the new project name, the kept volumes and the host identity file
+  {
+    grep -v -E '^(COMPOSE_PROJECT_NAME|OBS_PG_VOLUME|OBS_DREMIO_VOLUME|OBS_HOST_MACHINE_ID)=' "$old/.env"
+    echo ""; echo "# migrated from GT Log Server ($old, project $old_stack) by install-gt-edge-endpoint-manager.sh $INSTALLER_VERSION $(now_iso)"
+    echo "COMPOSE_PROJECT_NAME=$STACK_NAME"
+    echo "OBS_HOST_MACHINE_ID=$HOST_ID_FILE"
+    [[ -n "$KEEP_PG_VOLUME" ]] && echo "OBS_PG_VOLUME=$KEEP_PG_VOLUME"
+    [[ -n "$KEEP_DREMIO_VOLUME" ]] && echo "OBS_DREMIO_VOLUME=$KEEP_DREMIO_VOLUME"
+    true
+  } > "$INSTALL_DIR/.env"; chmod 600 "$INSTALL_DIR/.env"
+  ok "Settings, secrets and certificates moved (${moved[*]:-nothing}; database: ${KEEP_PG_VOLUME:-$(legacy_env OBS_PGDATA)})"
+  # 4. start the new service on the same data
+  load_install; PORT="${PORT:-8088}"
+  info "Building and starting $PRODUCT_NAME"
+  if ! { dc build -q && dc up -d && WAIT_NO_DIE=true wait_healthy "${PROFILE[@]}"; }; then
+    err "The new service did not come up healthy. Putting GT Log Server back."
+    dc down >/dev/null 2>&1 || true
+    for x in "${moved[@]}"; do rm -rf "${old:?}/$x"; mv "$INSTALL_DIR/$x" "$old/$x"; done
+    rm -f "$INSTALL_DIR/.env"
+    (cd "$old" && docker compose -p "$old_stack" "${PROFILE[@]}" up -d) >/dev/null 2>&1 || true
+    for unit in gt-log.service gt-obs.service; do [[ -f "$SYSTEMD_DIR/$unit" ]] && systemctl enable --now "$unit" >/dev/null 2>&1; done
+    die "Migration rolled back; GT Edge Endpoint Manager is running again from $old. The dump is in $MIGRATION_BACKUP_DIR. Send the output above to GT Edge support."
+  fi
+  local after=""; after=$(dc exec -T app node src/cli.js deployment 2>/dev/null | jq -c '{locked, country, mode, serverId, host}' 2>/dev/null || true)
+  [[ -n "$after" ]] && info "Deployment after:  $after"
+  if [[ -n "$before" && "$before" != "$after" ]]; then warn "The Deployment country lock reads differently after the move (before $before, after $after). Check: sudo gt-edge-em deployment"; else ok "Deployment country lock and host binding kept"; fi
+  dc exec -T app node src/cli.js record-migration --from "$old" --stack "$old_stack" >/dev/null 2>&1 || warn "Could not write the migration to the audit trail"
+  # 5. remove the old service and code
+  create_systemd_service
+  rm -f "$SYSTEMD_DIR/gt-log.service" "$SYSTEMD_DIR/gt-obs.service" /usr/local/bin/gt-log /usr/local/bin/gt-obs; systemctl daemon-reload >/dev/null 2>&1 || true
+  docker image rm gt-log-server:local gt-obs-server:local >/dev/null 2>&1 || true
+  mv "$old" "$old.migrated-$ts"
+  ok "Old service removed; old code kept without secrets in $old.migrated-$ts (delete it when you are happy: sudo rm -rf $old.migrated-$ts)"
+  lock_code_files
+  validate_install || warn "Some checks failed. Details above; run again any time with: sudo ./install-gt-edge-endpoint-manager.sh --validate"
+  echo ""; ok "Migrated to $PRODUCT_NAME. Same address: ${PUBLIC_URL:-}. Admin command: sudo gt-edge-em <command>"
+}
+
 menu() {
   echo "What would you like to do?"
   echo "  1) Install or upgrade"
@@ -783,8 +1111,9 @@ menu() {
 }
 
 run_action() {
-  resolve_names; check_root
-  command -v docker >/dev/null || die "Docker is not installed. Run: sudo ./install.sh"
+  resolve_names; mac_env; check_root
+  [[ -z "$LEGACY_DIR" ]] || die "This host still has GT Log Server in $LEGACY_DIR. Migrate it first: sudo ./install-gt-edge-endpoint-manager.sh --migrate"
+  command -v docker >/dev/null || die "Docker is not installed. Run: sudo ./install-gt-edge-endpoint-manager.sh"
   load_install
   case "$ACTION" in
     validate) validate_install ;;
@@ -795,11 +1124,24 @@ run_action() {
   esac
 }
 
+# macOS: Homebrew tools first on PATH, and the Docker user's home, for every action
+mac_env() {
+  [[ "$OS" == Darwin ]] || return 0
+  HOME_U=$(dscl . -read "/Users/${SUDO_USER:-root}" NFSHomeDirectory 2>/dev/null | awk '{print $2}'); HOME_U="${HOME_U:-/Users/${SUDO_USER:-root}}"
+  local b; if b=$(brew_bin); then PATH="$(dirname "$b"):$PATH"; export PATH; fi
+  [[ -d /opt/homebrew/opt/openssl@3/bin ]] && export PATH="/opt/homebrew/opt/openssl@3/bin:$PATH"
+  [[ -d /usr/local/opt/openssl@3/bin ]] && export PATH="/usr/local/opt/openssl@3/bin:$PATH"
+  HOST_ID_FILE="$INSTALL_DIR/host/machine-id"; return 0
+}
+
 main() {
   parse_args "$@"
   resolve_names
+  mac_env
   header
-  if [[ -z "$ACTION" && ! $UNATTENDED && -t 0 && -f "$INSTALL_DIR/.env" ]]; then menu; fi
+  if [[ -n "$LEGACY_DIR" && -z "$ACTION" ]]; then migrate_legacy; exit 0; fi
+  $MIGRATE && die "No GT Log Server installation found to migrate (looked in /opt/gt-log and /opt/gt-obs; use --from <dir>)"
+  if [[ -z "$ACTION" && -t 0 && -f "$INSTALL_DIR/.env" ]] && ! $UNATTENDED; then menu; fi
   if [[ -n "$ACTION" ]]; then run_action; exit $?; fi
   check_root; check_os; check_resources; check_cpu; check_machine_id
   if [[ -z "$MODE" ]]; then
@@ -811,6 +1153,7 @@ main() {
   [[ "$MODE" == "cloudflare" || "$MODE" == "ip" ]] || die "--mode must be cloudflare or ip"
   install_deps
   place_files
+  check_mac_file_sharing
   setup_encrypted_volume
   gen_secrets
   gen_db_certs
@@ -819,8 +1162,9 @@ main() {
   write_env
   start_services
   create_systemd_service
+  lock_code_files
   ADMIN_SHOWN=false; setup_admin
-  validate_install || warn "Some checks failed. Details above; run again any time with: sudo ./install.sh --validate"
+  validate_install || warn "Some checks failed. Details above; run again any time with: sudo ./install-gt-edge-endpoint-manager.sh --validate"
   show_result
 }
 # Run main only when executed (tests source this file to exercise the functions).

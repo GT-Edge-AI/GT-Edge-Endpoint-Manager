@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Auditor tool: check a JSON export from GT Log Server without access to the server.
+// Auditor tool: check a JSON export from GT Edge Endpoint Manager without access to the server.
 //   node scripts/verify-export.js gt-edge-audit-....json
 // Checks: the manifest's recordsSha256, every record's own hash, and the links between consecutive records.
 const fs = require('fs');

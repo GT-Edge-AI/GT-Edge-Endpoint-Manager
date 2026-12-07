@@ -1,14 +1,13 @@
-# GT Log Server: app + PostgreSQL (TLS 1.3, encrypted volume optional) + optional Cloudflare Tunnel.
-# install.sh writes .env, secrets/ and certs/ for you. To run by hand, see docs/DEPLOY.md.
+# GT Edge Endpoint Manager: app + PostgreSQL (TLS 1.3, encrypted volume optional) + optional Cloudflare Tunnel.
+# install-gt-edge-endpoint-manager.sh writes .env, secrets/ and certs/ for you. To run by hand, see docs/DEPLOY.md.
 #
 #   docker compose up -d                          # app + database, app on 127.0.0.1:8088
 #   docker compose --profile cloudflare up -d     # plus the Cloudflare Tunnel (public https:// hostname)
 #   docker compose --profile dremio up -d dremio  # OPTIONAL admin-only SQL analytics over the streamed table (docs/SQL_ANALYTICS.md)
 
-# Compose project name. New installations set COMPOSE_PROJECT_NAME=gt-log in .env (install.sh does this). The default
-# stays gt-obs, the name used before the product was renamed, so that existing installations keep their database volume
-# (gt-obs_pgdata) when they pull this version. Do not change it on an existing installation.
-name: gt-obs
+# Compose project name. A GT Log Server installation migrated by the installer keeps its database volume through
+# OBS_PG_VOLUME in .env (see docs/MIGRATION.md); a new installation uses gt-edge-em_pgdata.
+name: gt-edge-em
 
 services:
   db:
@@ -30,15 +29,16 @@ services:
       - -c
       - ssl_min_protocol_version=TLSv1.3
       - -c
-      - hba_file=/etc/gt-log/pg_hba.conf
+      - hba_file=/etc/gt-edge-em/pg_hba.conf
       - -c
       - password_encryption=scram-sha-256
     volumes:
       # OBS_PGDATA can point at an encrypted (LUKS) mount; install.sh can create one.
       - ${OBS_PGDATA:-pgdata}:/var/lib/postgresql/data
       - ./certs/db:/certs:ro
-      - ./deploy/pg_hba.conf:/etc/gt-log/pg_hba.conf:ro
+      - ./deploy/pg_hba.conf:/etc/gt-edge-em/pg_hba.conf:ro
     secrets: [pg_password]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U obs -d obs -h 127.0.0.1"]
       interval: 10s
@@ -48,9 +48,18 @@ services:
 
   app:
     build: .
-    image: gt-log-server:local
+    image: gt-edge-endpoint-manager:local
     labels:
-      org.opencontainers.image.title: GT Log Server
+      org.opencontainers.image.title: GT Edge Endpoint Manager
+    # 0.6.5 tamper hardening: the app's file system is read-only (code cannot be changed inside the container), it runs
+    # as the unprivileged node user with no Linux capabilities and cannot gain privileges. Temporary files go to a
+    # tmpfs (/tmp) and to the apptmp volume (large backup and streaming files).
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+      - /home/node:size=16m,uid=1000,gid=1000
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
     depends_on:
       db:
@@ -73,9 +82,13 @@ services:
       OBS_PORT: 8088
       # 0.6.4: host binding of the Deployment country lock reads the HOST's machine ID (mounted below), never the container's
       OBS_HOST_ID_FILES: /host/machine-id
+      OBS_BACKUP_TMP_DIR: /var/tmp/gtem
+      OBS_LAKE_TMP_DIR: /var/tmp/gtem
     volumes:
       - ./certs/db/ca.crt:/certs/ca.crt:ro
-      - /etc/machine-id:/host/machine-id:ro
+      # Linux: /etc/machine-id. macOS: a copy of the hardware IOPlatformUUID written by the installer (root-owned).
+      - ${OBS_HOST_MACHINE_ID:-/etc/machine-id}:/host/machine-id:ro
+      - apptmp:/var/tmp/gtem
       - ./certs/https:/https:ro
     secrets: [pg_password, obs_encryption_keys, obs_admin_token, backup_keys, backup_s3_access_key_id, backup_s3_secret_access_key, oidc_client_secret]
     ports:
@@ -90,6 +103,9 @@ services:
     restart: unless-stopped
     depends_on: [app]
     command: tunnel --no-autoupdate run
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     env_file:                      # TUNNEL_TOKEN only; written by install.sh with mode 600
       - path: secrets/tunnel.env
         required: false
@@ -125,7 +141,10 @@ secrets:
 
 volumes:
   pgdata:
+    name: ${OBS_PG_VOLUME:-gt-edge-em_pgdata}
   dremio:
+    name: ${OBS_DREMIO_VOLUME:-gt-edge-em_dremio}
+  apptmp:
 
 networks:
   internal:

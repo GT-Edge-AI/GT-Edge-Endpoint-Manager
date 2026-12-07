@@ -1,0 +1,6 @@
+{
+  "note": "Trusted GT Edge release signing keys (Ed25519 raw public keys, base64url). The private key is never on a server. See docs/TAMPER.md.",
+  "keys": [
+    "G-TX8BDNPzVWWOrP-7YtlD4trSh1rkbWQAPuPQOSGG4"
+  ]
+}

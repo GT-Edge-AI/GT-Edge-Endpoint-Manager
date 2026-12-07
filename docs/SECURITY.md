@@ -1,6 +1,6 @@
 # Security model
 
-GT Log Server is built to be a trustworthy audit trail: what goes in can't be quietly changed or removed, data is encrypted at rest and in flight, and every admin action is recorded.
+GT Edge Endpoint Manager is built to be a trustworthy audit trail: what goes in can't be quietly changed or removed, data is encrypted at rest and in flight, and every admin action is recorded.
 
 ## In flight
 
@@ -13,8 +13,8 @@ GT Log Server is built to be a trustworthy audit trail: what goes in can't be qu
 ## At rest
 
 1. **Application-level encryption (always on).** Each record's payload is encrypted with **AES-256-GCM** (random 96-bit IV, authenticated) before it reaches PostgreSQL, as are the latest system snapshot per device and, if `OBS_SEARCHABLE_MESSAGES=false`, log message text. A database dump or stolen disk shows `enc:v1:<kid>:…` blobs only. Indexed columns stay in clear so search works: time, device id, type, level, event kind, source/metric name, metric value, and (by default) the log message text.
-2. **Volume encryption (installer option).** PostgreSQL's data directory can live on a LUKS2 volume (`/var/lib/gt-log/pgdata`). If the host already has full-disk encryption, that covers it too.
-3. **Secrets on disk** live in `/opt/gt-log/secrets` (directory mode 700, root only). API keys and session ids are stored only as SHA-256 hashes.
+2. **Volume encryption (installer option).** PostgreSQL's data directory can live on a LUKS2 volume (`/var/lib/gt-edge-em/pgdata`). If the host already has full-disk encryption, that covers it too.
+3. **Secrets on disk** live in `/opt/gt-edge-em/secrets` (directory mode 700, root only). API keys and session ids are stored only as SHA-256 hashes.
 
 ### Key management
 
@@ -22,13 +22,13 @@ GT Log Server is built to be a trustworthy audit trail: what goes in can't be qu
 - **Back up the key file separately** from the database backups (password manager, offline media, or your secrets manager). Without it the records cannot be read or verified.
 - **Rotation:** put the new key **first** and keep the old ones after it (`k2027:…,k20261205:…`), then restart the app. New data uses the new key; old data still decrypts. Old keys can be retired only after the records they protect have aged out by retention.
 - **Stronger custody:** mount the key file from a secrets manager (Docker/Kubernetes secrets, Vault agent, cloud KMS-backed secret) via `OBS_ENCRYPTION_KEYS_FILE` so it never sits on the server's disk.
-- **LUKS unlock key** is `/etc/gt-log/luks.key` (mode 400) so the volume opens at boot. This protects copies of the volume image, backups of it and retired disks, but not a running, compromised host. For more, enrol a TPM (`systemd-cryptenroll --tpm2-device=auto /var/lib/gt-log/pgdata.img`) or keep the key on removable media and update `/etc/crypttab`.
+- **LUKS unlock key** is `/etc/gt-edge-em/luks.key` (mode 400) so the volume opens at boot. This protects copies of the volume image, backups of it and retired disks, but not a running, compromised host. For more, enrol a TPM (`systemd-cryptenroll --tpm2-device=auto /var/lib/gt-edge-em/pgdata.img`) or keep the key on removable media and update `/etc/crypttab`.
 
 ## Tamper evidence
 
-- **Hash chain.** Every record (logs, events, metrics, system snapshots, admin actions) is chained with SHA-256 (see PROTOCOL.md "Integrity"). Editing, inserting, reordering or deleting any record breaks the chain from that point; `/api/verify`, the Integrity page and `gt-log verify` find the first break.
+- **Hash chain.** Every record (logs, events, metrics, system snapshots, admin actions) is chained with SHA-256 (see PROTOCOL.md "Integrity"). Editing, inserting, reordering or deleting any record breaks the chain from that point; `/api/verify`, the Integrity page and `sudo gt-edge-em verify` find the first break.
 - **Append-only in the database.** Triggers reject `UPDATE`, `DELETE` and `TRUNCATE` on records and anchors. The only exception is the retention job, which sets a transaction-local flag, removes the oldest records as one contiguous block and stores an anchor (last removed seq and hash) so the rest still verifies. Retention runs are themselves audited; legal hold pauses them.
-- **What it does not stop.** A database superuser can disable triggers; the chain then shows the edit. Someone with full control could also rebuild the entire chain after the fact. To defend against that, record the **chain head** outside the server now and then (`gt-log head`, the Integrity page, or the head printed in every export manifest). An auditor compares an older noted head with the current chain.
+- **What it does not stop.** A database superuser can disable triggers; the chain then shows the edit. Someone with full control could also rebuild the entire chain after the fact. To defend against that, record the **chain head** outside the server now and then (`sudo gt-edge-em head`, the Integrity page, or the head printed in every export manifest). An auditor compares an older noted head with the current chain.
 - **Exports** (CSV or JSON) carry `prev_hash` and `hash` per record plus a SHA-256 of the whole export (`X-Content-SHA256` header / manifest). `scripts/verify-export.js` checks a JSON export offline.
 
 ## Access
@@ -103,7 +103,7 @@ Streaming is switched on in the web console (Settings, Streaming) or with `OBS_L
 also written to the configured bucket within seconds as an Apache Iceberg table of Parquet files, encrypted as described
 above (see [SQL_ANALYTICS.md](SQL_ANALYTICS.md)).
 
-- **Integrity.** Each record is checked against its hash before it is archived; a mismatch stops streaming and is audited. The chain fields (`seq`, `hv`, `prev_hash`, `hash`) are stored in every row; `gt-log verify-lake` and the Integrity page verify the archived chain and that it joins the local chain. Changing, removing, replacing or rewriting an archived file is detected.
+- **Integrity.** Each record is checked against its hash before it is archived; a mismatch stops streaming and is audited. The chain fields (`seq`, `hv`, `prev_hash`, `hash`) are stored in every row; `sudo gt-edge-em verify-lake` and the Integrity page verify the archived chain and that it joins the local chain. Changing, removing, replacing or rewriting an archived file is detected.
 - **Retention.** Local retention removes only records at or below the upload watermark, which is committed in the same database transaction as the catalog pointer. Records are never removed locally before they are confirmed in the bucket.
 - **Access through the server.** Archived records are served through the same API and roles as local ones: the `security` role never receives conversation text, and reads are audited the same way. Users do not see or write SQL.
 - **Storage location is fixed once used.** After the first archive file exists, the bucket, endpoint and folder cannot be changed in the console (only the credentials), so the archive cannot be orphaned by mistake.

@@ -1,4 +1,4 @@
-# GT Log Server: ingest protocol (schema 2)
+# GT Edge Endpoint Manager: ingest protocol (schema 2)
 
 GT Edge Desktop applications **push** records to the server. The server does not connect to a Desktop application, does not poll and does not pull.
 
@@ -130,7 +130,7 @@ Invalid items are rejected individually; valid items in the same request are sto
 
 ## Connection test
 
-`GET {server}/v1/ping` with the same header. No data is sent. `200 {"ok":true,"product":"GT Log Server","productId":"gt-log-server","version":"...","schema":2,"keyName":"...","deviceId":"..."|null}`. Before 0.5.0 `product` was "GT Edge Observability and Audit Server"; clients must not depend on the product text. `GET /v1/info` also lists `formerNames`.
+`GET {server}/v1/ping` with the same header. No data is sent. `200 {"ok":true,"product":"GT Edge Endpoint Manager","productId":"gt-edge-endpoint-manager","version":"...","schema":2,"keyName":"...","deviceId":"..."|null}`. Before 0.5.0 `product` was "GT Edge Observability and Audit Server"; clients must not depend on the product text. `GET /v1/info` also lists `formerNames`.
 
 ## Keys and devices
 
@@ -144,4 +144,4 @@ Every stored record (conversation, event, log, metric, system snapshot and every
 hash = sha256_hex( prev_hash + "\n" + canonical([seq, id, device_id, type, ts, received_at, level, kind, name, message, value, data, actor, model, provider, conversation_id]) )
 ```
 
-`canonical` is JSON with sorted object keys and no whitespace; `ts` and `received_at` are ISO-8601 UTC with milliseconds; `data` is the canonical JSON of the stored payload. Records written by version 0.1.0 (`hv` 1) use the same list without the last four fields and remain verifiable. The first record's `prev_hash` is 64 zeros. When retention removes the oldest records, the `seq` and `hash` of the last removed record are retained as an anchor, and verification begins there. `GET /api/verify` (or `gt-log verify`) recomputes the entire chain. Exports carry `prev_hash`, `hash` and `hv` per record, so an auditor can verify them offline with `scripts/verify-export.js`.
+`canonical` is JSON with sorted object keys and no whitespace; `ts` and `received_at` are ISO-8601 UTC with milliseconds; `data` is the canonical JSON of the stored payload. Records written by version 0.1.0 (`hv` 1) use the same list without the last four fields and remain verifiable. The first record's `prev_hash` is 64 zeros. When retention removes the oldest records, the `seq` and `hash` of the last removed record are retained as an anchor, and verification begins there. `GET /api/verify` (or `sudo gt-edge-em verify`) recomputes the entire chain. Exports carry `prev_hash`, `hash` and `hv` per record, so an auditor can verify them offline with `scripts/verify-export.js`.

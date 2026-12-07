@@ -36,7 +36,7 @@ OBS_BACKUP_S3_ACCESS_KEY_ID_FILE=/run/secrets/backup_s3_access_key_id        # t
 OBS_BACKUP_S3_SECRET_ACCESS_KEY_FILE=/run/secrets/backup_s3_secret_access_key # the applicationKey
 ```
 
-   `install.sh` asks for these (choose "Backblaze B2") and stores the credentials in `secrets/` files. Environment variables for unattended installs: `OBS_BACKUP_PROVIDER=b2 OBS_BACKUP_BUCKET OBS_BACKUP_REGION OBS_BACKUP_KEY_ID OBS_BACKUP_APP_KEY`.
+   `install-gt-edge-endpoint-manager.sh` asks for these (choose "Backblaze B2") and stores the credentials in `secrets/` files. Environment variables for unattended installs: `OBS_BACKUP_PROVIDER=b2 OBS_BACKUP_BUCKET OBS_BACKUP_REGION OBS_BACKUP_KEY_ID OBS_BACKUP_APP_KEY`.
 4. In the web console, Backups tab, choose **Test connection**. The server writes, reads and deletes a small probe object.
 5. Backblaze buckets keep file versions. When the server rotates (deletes) an old backup, Backblaze keeps it hidden until a lifecycle rule removes it. Add a lifecycle rule **"Keep only the last version of the file"** (days until hide and delete as required by your retention policy) so rotated backups are physically removed.
 
@@ -86,13 +86,13 @@ Restore stays a command-line procedure, run by the server administrator: a resto
 
 1. Provision a new PostgreSQL database and set `DATABASE_URL` (and the same `OBS_ENCRYPTION_KEYS` as the original server). The same master key is also what makes the restored server able to read the encrypted archive in object storage, because the backup contains the wrapped storage keys and the console settings.
 2. Provide the backup key: `OBS_BACKUP_KEYS` or `OBS_BACKUP_KEYS_FILE`. To fetch from object storage also set the `OBS_BACKUP_S3_*` variables (the storage settings entered in the console are inside the backup, so they are not available yet); otherwise download the `.gtobk` file yourself.
-3. Apply migrations: `gt-log migrate`.
+3. Apply migrations: `sudo gt-edge-em migrate`.
 4. Restore:
 
 ```bash
-gt-log backup-list                                   # newest first
-gt-log restore gt-edge-audit-backup-2026-12-05T03-15-00-123Z.gtobk   # an object name from backup-list
-gt-log restore /path/to/downloaded.gtobk              # or a local file
+sudo gt-edge-em backup-list                                   # newest first
+sudo gt-edge-em restore gt-edge-audit-backup-2026-12-05T03-15-00-123Z.gtobk   # an object name from backup-list
+sudo gt-edge-em restore /path/to/downloaded.gtobk              # or a local file
 ```
 
    With Docker: `docker compose run --rm app node src/cli.js restore <object or file>`.

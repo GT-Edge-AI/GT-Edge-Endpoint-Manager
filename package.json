@@ -1,10 +1,12 @@
 {
-  "name": "gt-log-server",
-  "version": "0.6.4",
-  "description": "GT Log Server (formerly GT Edge Observability and Audit Server): central, tamper-evident audit trail for GT Edge Desktop (conversations, system events, access logs, model changes, kill switch operations).",
+  "name": "gt-edge-endpoint-manager",
+  "version": "0.6.5",
+  "description": "GT Edge Endpoint Manager: tamper-evident audit trail and central configuration (endpoint profiles) for GT Edge Desktop endpoints.",
   "main": "src/server.js",
+  "repository": { "type": "git", "url": "https://github.com/GT-Edge-AI/GT-Edge-Endpoint-Manager.git" },
+  "homepage": "https://github.com/GT-Edge-AI/GT-Edge-Endpoint-Manager",
   "bin": {
-    "gt-log": "src/cli.js",
+    "gt-edge-em": "src/cli.js",
     "gt-obs": "src/cli.js"
   },
   "scripts": {

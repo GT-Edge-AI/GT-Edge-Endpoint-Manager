@@ -38,7 +38,7 @@ test('Desktop config file: fingerprint, encryption, signature, one-time enrollme
     // create a config with a generated passphrase
     const c = await req(s.port, 'POST', '/api/desktop-configs', { label: "Tom's MacBook", days: 7, telemetry: { conversations: false, systemEventLevel: 'error' } }, A);
     assert.equal(c.status, 201, c.text);
-    assert.match(c.body.passphrase, /^[a-z2-9]{4}(-[a-z2-9]{4}){5}$/); assert.equal(c.body.fileName, 'GT-Log-Tom-s-MacBook.gtlogcfg');
+    assert.match(c.body.passphrase, /^[a-z2-9]{4}(-[a-z2-9]{4}){5}$/); assert.equal(c.body.fileName, 'GT-Edge-EM-Tom-s-MacBook.gtlogcfg');
     const file = c.body.file; assert.doesNotMatch(file, /gtobs_|gtenr_/, 'no key or token in the clear');
     const f = JSON.parse(file); const hdr = JSON.parse(f.aad);
     assert.equal(f.gtlogcfg, 1); assert.equal(hdr.host, '10.32.1.22'); assert.equal(hdr.port, 8088); assert.equal(hdr.tlsSha256, want);

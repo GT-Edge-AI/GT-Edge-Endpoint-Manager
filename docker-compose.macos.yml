@@ -1,0 +1,25 @@
+# GT Edge Endpoint Manager on macOS (Docker Desktop, OrbStack or Colima). The installer adds this file with
+# COMPOSE_FILE=docker-compose.yml:docker-compose.macos.yml in .env.
+# Files shared from a Mac into the Docker VM do not keep Linux owners, and PostgreSQL refuses a TLS key it does not
+# own, so the key is copied inside the container (owner postgres, mode 600) before PostgreSQL starts.
+services:
+  db:
+    entrypoint:
+      - /bin/sh
+      - -c
+      - install -o postgres -g postgres -m 600 /certs/server.key /tmp/server.key && install -o postgres -g postgres -m 644 /certs/server.crt /tmp/server.crt && exec docker-entrypoint.sh "$$@"
+      - --
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/tmp/server.crt
+      - -c
+      - ssl_key_file=/tmp/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.3
+      - -c
+      - hba_file=/etc/gt-edge-em/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256

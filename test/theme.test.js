@@ -10,7 +10,7 @@ const PUB = path.join(__dirname, '..', 'public');
 const src = fs.readFileSync(path.join(PUB, 'theme.js'), 'utf8');
 
 function run(saved, osDark) {
-  const attrs = {}; const store = saved == null ? {} : { 'gtlog-theme': saved };
+  const attrs = {}; const store = saved == null ? {} : { 'gtem-theme': saved };
   const document = { readyState: 'loading', documentElement: { setAttribute: (k, v) => { attrs[k] = v; } }, querySelectorAll: () => [], addEventListener: () => {} };
   const window = { matchMedia: () => ({ matches: !!osDark, addEventListener: () => {} }) };
   const localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } };
@@ -29,7 +29,7 @@ test('saved choices are applied; System follows the computer only when chosen', 
   assert.equal(run('light', true).theme, 'light');
   assert.equal(run('system', true).theme, 'dark');
   assert.equal(run('system', false).theme, 'light');
-  const r = run(null, false); r.window.gtTheme.set('dark'); assert.equal(r.store['gtlog-theme'], 'dark');
+  const r = run(null, false); r.window.gtTheme.set('dark'); assert.equal(r.store['gtem-theme'], 'dark');
 });
 
 test('index.html loads theme.js before the stylesheet, with no inline script', () => {

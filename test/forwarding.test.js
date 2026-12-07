@@ -48,7 +48,7 @@ test('forwarding: Splunk HEC end to end: Test button, record types, metadata onl
     r = await s.admin('POST', '/api/forwarding/splunk/test', { url: hec.url, token: SECRET, caCert: hec.ca }); assert.equal(r.status, 200, r.text); assert.match(r.body.message, /Test event sent/);
     assert.equal(hec.requests.length, 1); const t = hec.requests[0];
     assert.equal(t.url, '/services/collector/event'); assert.equal(t.headers.authorization, 'Splunk ' + SECRET); assert.match(t.tlsVersion, /TLSv1\.[23]/);
-    const tev = ndjson(t.body)[0]; assert.equal(tev.event.kind, 'forwarding.test'); assert.equal(tev.sourcetype, 'gtlog:audit'); assert.equal(tev.source, 'gt-log-server');
+    const tev = ndjson(t.body)[0]; assert.equal(tev.event.kind, 'forwarding.test'); assert.equal(tev.sourcetype, 'gtedge_em:audit'); assert.equal(tev.source, 'gt-edge-endpoint-manager');
     // turn it on (from new records only), then records arrive
     r = await s.admin('PUT', '/api/forwarding/splunk', { enabled: true, url: hec.url, token: SECRET, caCert: hec.ca, index: 'gtedge' }); assert.equal(r.status, 200, r.text);
     assert.ok(!r.text.includes(SECRET), 'secret never returned'); const d = r.body.destinations.find((x) => x.id === 'splunk');
@@ -87,23 +87,23 @@ test('forwarding: Datadog, Sumo Logic and webhook (HMAC-signed) deliver the expe
   try {
     assert.equal((await s.admin('PUT', '/api/forwarding/datadog', { enabled: true, site: 'US1' })).status, 400, 'API key required');
     let r = await s.admin('PUT', '/api/forwarding/datadog', { enabled: true, site: 'custom', url: dd.url + '/api/v2/logs', apiKey, caCert: dd.ca, tags: 'env:test' }); assert.equal(r.status, 200, r.text);
-    r = await s.admin('PUT', '/api/forwarding/sumo', { enabled: true, url: sumoUrl, caCert: sumo.ca, sourceCategory: 'sec/gtlog' }); assert.equal(r.status, 200, r.text);
+    r = await s.admin('PUT', '/api/forwarding/sumo', { enabled: true, url: sumoUrl, caCert: sumo.ca, sourceCategory: 'sec/gtedge-em' }); assert.equal(r.status, 200, r.text);
     assert.ok(!r.text.includes(sumoUrl), 'the Sumo Logic address (it carries a token) is treated as a secret'); assert.equal(r.body.destinations.find((x) => x.id === 'sumo').secretsSet.url, true);
     r = await s.admin('PUT', '/api/forwarding/webhook', { enabled: true, url: hook.url + '/in', authorization: 'Bearer ' + signing + 'x', signingSecret: signing, caCert: hook.ca, categories: ['audit', 'event'] }); assert.equal(r.status, 200, r.text);
     await ingest(s); await s.forwarding.flushOnce({ force: true });
     // Datadog
     assert.ok(dd.requests.length >= 1); const q = dd.requests[0]; assert.equal(q.url, '/api/v2/logs'); assert.equal(q.headers['dd-api-key'], apiKey);
     const logs = JSON.parse(q.body); assert.ok(Array.isArray(logs) && logs.length > 3);
-    assert.ok(logs.every((l) => l.ddsource === 'gt-log-server' && l.service === 'gt-log-server' && /env:test/.test(l.ddtags) && /category:/.test(l.ddtags) && l.gtlog.id && typeof l.timestamp === 'number'));
-    assert.ok(logs.some((l) => l.status === 'error' && l.gtlog.category === 'log'));
+    assert.ok(logs.every((l) => l.ddsource === 'gt-edge-endpoint-manager' && l.service === 'gt-edge-endpoint-manager' && /env:test/.test(l.ddtags) && /category:/.test(l.ddtags) && l.gtedge_em.id && typeof l.timestamp === 'number'));
+    assert.ok(logs.some((l) => l.status === 'error' && l.gtedge_em.category === 'log'));
     // Sumo Logic
-    assert.ok(sumo.requests.length >= 1); assert.equal(sumo.requests[0].headers['x-sumo-category'], 'sec/gtlog'); assert.ok(sumoUrl.endsWith(sumo.requests[0].url));
+    assert.ok(sumo.requests.length >= 1); assert.equal(sumo.requests[0].headers['x-sumo-category'], 'sec/gtedge-em'); assert.ok(sumoUrl.endsWith(sumo.requests[0].url));
     assert.ok(ndjson(sumo.requests[0].body).every((e) => e.id && e.seq && e.timestamp));
     // webhook: signature verifies, idempotency key = batch id, only the chosen types
     const h = hook.requests[0]; const body = JSON.parse(h.body);
-    assert.equal(h.headers['x-gtlog-signature'], 'sha256=' + crypto.createHmac('sha256', signing).update(h.headers['x-gtlog-timestamp'] + '.' + h.body).digest('hex'));
+    assert.equal(h.headers['x-gtedge-em-signature'], 'sha256=' + crypto.createHmac('sha256', signing).update(h.headers['x-gtedge-em-timestamp'] + '.' + h.body).digest('hex'));
     assert.equal(h.headers['idempotency-key'], body.batchId); assert.equal(h.headers.authorization, 'Bearer ' + signing + 'x');
-    assert.equal(body.product, 'GT Log Server'); assert.equal(body.count, body.events.length); assert.ok(body.events.every((e) => ['audit', 'event'].includes(e.category)));
+    assert.equal(body.product, 'GT Edge Endpoint Manager'); assert.equal(body.count, body.events.length); assert.ok(body.events.every((e) => ['audit', 'event'].includes(e.category)));
     const audit = await auditText(s); for (const x of [apiKey, sumoUrl, signing]) assert.ok(!audit.includes(x), 'no credential in the audit log');
   } finally { await s.stop(); await dd.close(); await sumo.close(); await hook.close(); }
 });
@@ -123,8 +123,8 @@ test('forwarding: Elastic _bulk with ECS documents; record id is the document id
     mode = 'dup'; await ingest(s); let res = await s.forwarding.flushOnce({ force: true }); assert.ok(res.elastic.sent > 0 && !res.elastic.error, '409 conflict = already indexed');
     const q = es.requests[0]; assert.equal(q.url, '/_bulk'); assert.equal(q.headers.authorization, 'ApiKey ' + key); assert.match(q.headers['content-type'], /x-ndjson/);
     const lines = ndjson(q.body); const action = lines[0]; const doc = lines[1];
-    assert.equal(action.create._index, 'logs-gtlog-default'); assert.equal(action.create._id, doc.gtlog.id);
-    assert.ok(doc['@timestamp'] && doc.event.dataset.startsWith('gtlog.') && doc.event.sequence === doc.gtlog.seq && doc.service.name === 'GT Log Server');
+    assert.equal(action.create._index, 'logs-gtedge_em-default'); assert.equal(action.create._id, doc.gtedge_em.id);
+    assert.ok(doc['@timestamp'] && doc.event.dataset.startsWith('gtedge_em.') && doc.event.sequence === doc.gtedge_em.seq && doc.service.name === 'GT Edge Endpoint Manager');
     mode = 'bad'; await ingest(s, 'd-2'); res = await s.forwarding.flushOnce({ force: true }); assert.equal(res.elastic.error, true);
     const v = (await s.admin('GET', '/api/forwarding')).body.destinations.find((x) => x.id === 'elastic'); assert.match(v.status.lastError, /mapper_parsing_exception/); assert.ok(v.status.backlog > 0);
   } finally { await s.stop(); await es.close(); }
@@ -140,11 +140,11 @@ test('forwarding: IBM QRadar (LEEF 2.0) and generic syslog (RFC 5424) over TLS',
     r = await s.admin('PUT', '/api/forwarding/syslog', { enabled: true, host: sl.host, port: sl.port, caCert: sl.ca, facility: 'local4', framing: 'octet' }); assert.equal(r.status, 200, r.text);
     await ingest(s); await s.forwarding.flushOnce({ force: true }); await new Promise((x) => setTimeout(x, 200));
     const q = qr.frames('newline'); assert.ok(q.length > 3, 'QRadar received LEEF events');
-    for (const l of q) assert.match(l, /^<\d+>1 \S+ \S+ gt-log-server - \S+ \[gtlog@32473 id="[^"]+" seq="\d+" category="\w+" device="[^"]*"\] LEEF:2\.0\|GT Edge AI\|GT Log Server\|[\d.]+\|[^|]+\|x09\|devTime=/);
+    for (const l of q) assert.match(l, /^<\d+>1 \S+ \S+ gt-edge-endpoint-manager - \S+ \[gtedgeem@32473 id="[^"]+" seq="\d+" category="\w+" device="[^"]*"\] LEEF:2\.0\|GT Edge AI\|GT Edge Endpoint Manager\|[\d.]+\|[^|]+\|x09\|devTime=/);
     const convLine = q.find((l) => l.includes('cat=conversation')); assert.ok(convLine && /\tmodel=llama3\.2:3b/.test(convLine) && /\tusrName=ana@example\.com/.test(convLine) && !/prompt=|Summarize/.test(convLine));
     const k = q.find((l) => l.includes('kind=kill_switch')); assert.ok(k);
     const sys = sl.frames('octet'); assert.ok(sys.length > 3, 'syslog received octet-counted frames');
-    for (const l of sys) { const m = l.match(/^<(\d+)>1 (\S+) (\S+) gt-log-server - (\S+) \[gtlog@32473 [^\]]+\] (\{.*\})$/); assert.ok(m, l.slice(0, 120)); assert.equal(Math.floor(Number(m[1]) / 8), 20, 'facility local4'); const ev = JSON.parse(m[5]); assert.equal(ev.category, m[4]); assert.ok(ev.id && ev.seq); }
+    for (const l of sys) { const m = l.match(/^<(\d+)>1 (\S+) (\S+) gt-edge-endpoint-manager - (\S+) \[gtedgeem@32473 [^\]]+\] (\{.*\})$/); assert.ok(m, l.slice(0, 120)); assert.equal(Math.floor(Number(m[1]) / 8), 20, 'facility local4'); const ev = JSON.parse(m[5]); assert.equal(ev.category, m[4]); assert.ok(ev.id && ev.seq); }
     assert.ok(sys.some((l) => l.startsWith('<163>')), 'error logs map to severity 3 (local4.err = 163)');
   } finally { await s.stop(); await qr.close(); await sl.close(); }
 });

@@ -5,7 +5,7 @@ The console supports **OpenID Connect** (authorization code flow with PKCE). Tha
 ### Google Workspace from the installer (0.6.3, easiest)
 
 ```bash
-sudo ./install.sh --configure-sso
+sudo ./install-gt-edge-endpoint-manager.sh --configure-sso
 ```
 
 It asks for the server's host name (Google only accepts names that end in a public domain, for example `logs.gtedge.ai`; an internal DNS record pointing at the server is fine, an IP address is not), then shows the exact **Authorized redirect URI** to add to your Google OAuth client:
@@ -24,7 +24,7 @@ Settings → **Single sign-on** shows the **redirect URI** to register with your
 
 ### Server settings (optional overrides)
 
-Values set in `/opt/gt-log/.env` win over the console and are shown there as "set by server" (run `docker compose up -d` after changing them):
+Values set in `/opt/gt-edge-em/.env` win over the console and are shown there as "set by server" (run `docker compose up -d` after changing them):
 
 ```bash
 OBS_OIDC_ISSUER=…

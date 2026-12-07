@@ -1,8 +1,8 @@
-// GT Log Server theme (0.6.4): Light (default), Dark or System, remembered in this browser (localStorage).
+// GT Edge Endpoint Manager theme (0.6.4): Light (default), Dark or System, remembered in this browser (localStorage).
 // Loaded in <head> before the stylesheet so the right colors are there on first paint (no flash).
 (function () {
   'use strict';
-  var KEY = 'gtlog-theme';
+  var KEY = 'gtem-theme';
   var CHOICES = ['light', 'dark', 'system'];
   var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   function saved() { try { var v = localStorage.getItem(KEY); return CHOICES.indexOf(v) >= 0 ? v : 'light'; } catch (_) { return 'light'; } }

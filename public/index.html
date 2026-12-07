@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GT Log Server</title>
+<title>GT Edge Endpoint Manager</title>
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/styles.css">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -12,7 +12,7 @@
 <div class="theme-toggle theme-float" id="theme-float"></div>
 <div id="login" class="login hidden">
   <div class="card login-card">
-    <h1>GT Log Server</h1>
+    <h1>GT Edge Endpoint Manager</h1>
     <p class="muted">Central, tamper-evident audit trail for GT Edge Desktop apps.</p>
     <a id="sso-btn" class="btn primary wide hidden" href="/auth/oidc/start">Sign in</a>
     <form id="login-password" class="hidden">
@@ -44,7 +44,7 @@
 
 <div id="setup-wizard" class="wizard hidden">
   <div class="wizard-box card">
-    <h2>Set up GT Log Server</h2>
+    <h2>Set up GT Edge Endpoint Manager</h2>
     <p class="muted">A few guided steps. Every step except the Deployment country can be changed later under Settings. Nothing here needs code, commands or SQL.</p>
     <ol class="steps" id="wiz-steps"></ol>
     <div id="wiz-body"></div>
@@ -54,15 +54,17 @@
 </div>
 
 <div id="app" class="hidden">
-  <header>
-    <div class="brand">GT <b>Log Server</b></div>
-    <nav id="tabs">
+  <header id="app-header">
+    <div class="brand" data-product-brand>GT Edge <b>Endpoint Manager</b></div>
+    <button id="nav-toggle" class="btn nav-toggle" type="button" aria-expanded="false" aria-controls="tabs">Menu</button>
+    <nav id="tabs" aria-label="Sections">
       <button data-tab="overview" class="active">Overview</button>
       <button data-tab="conversations">Conversations</button>
       <button data-tab="models">Models</button>
       <button data-tab="devices">Devices</button>
       <button data-tab="records">Records</button>
       <button data-tab="audit">Admin audit log</button>
+      <button data-tab="endpoints" class="admin-only">Endpoints</button>
       <button data-tab="keys" class="admin-only">API keys</button>
       <button data-tab="integrity">Integrity</button>
       <button data-tab="backups">Backups</button>
@@ -73,12 +75,13 @@
   </header>
   <main>
     <section id="tab-overview">
+      <div id="integrity-banner" class="card alert-banner hidden" role="alert"></div>
       <div id="setup-banner" class="card notice hidden"></div>
       <div class="card admin-only" id="status-card"><h3>System status</h3><div id="status"></div></div>
       <div class="tiles" id="tiles"></div>
       <div class="card">
         <h3>Where Desktop apps send data</h3>
-        <p class="muted">Paste this address and an API key into GT Edge Desktop, under Settings, GT Log Server (Observability and Audit Server in Desktop 4.3.45 and earlier). Desktop apps push to the server; the server never connects to them.</p>
+        <p class="muted">Paste this address and an API key into GT Edge Desktop, under Observability, Endpoint Manager. Desktop apps push to the server; the server never connects to them.</p>
         <code id="ingest-url" class="big"></code>
       </div>
       <div class="card"><h3>Protection</h3><div id="protection"></div></div>
@@ -139,10 +142,13 @@
       </form>
       <div id="key-shown" class="card notice hidden"></div>
       <div id="desktop-connect" class="card"></div>
-      <div class="card"><table id="keys-table"><thead><tr><th>Name</th><th>Key</th><th>Device</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr></thead><tbody></tbody></table></div>
+      <div class="card"><table id="keys-table"><thead><tr><th>Name</th><th>Key</th><th>Device</th><th>Created</th><th>Last used</th><th>Profile</th><th>Status</th><th></th></tr></thead><tbody></tbody></table></div>
     </section>
 
+    <section id="tab-endpoints" class="hidden"><div id="endpoints"></div></section>
+
     <section id="tab-integrity" class="hidden">
+      <div class="card" id="code-integrity"></div>
       <div class="card">
         <h3>Tamper-evident audit trail</h3>
         <p class="muted">Each record is linked to the one before it with a SHA-256 hash. Checking the chain recomputes every hash, so any edited, inserted or deleted record shows up.</p>

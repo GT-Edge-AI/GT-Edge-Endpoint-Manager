@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// GT Log Server admin command line: gt-log <command>   (the former name gt-obs still works)
+// GT Edge Endpoint Manager admin command line. On the host: sudo gt-edge-em <command> (runs this in the app container)
 //   migrate                      apply database migrations
 //   verify                       check the hash chain (exit code 1 if broken)
 //   issue-key "<name>" [device]  issue a Desktop API key (printed once)
@@ -20,6 +20,7 @@
 //   deployment [--suggest]       Deployment country lock and host binding (JSON); --suggest looks up the country from the public IP
 //   lock-deployment <CC> [mode] --confirm "<country name>"   PERMANENT: lock the country and data mode and bind to this host
 //   cert-info                    HTTPS certificate SHA-256 fingerprint, subject and expiry
+//   record-migration --from <dir> --stack <name>   audit entry for a GT Log Server installation migrated by the installer
 const { loadConfig } = require('./config');
 const { openDb } = require('./db');
 const { makeCipher, generateKey } = require('./crypto');
@@ -51,11 +52,19 @@ async function main([cmd, ...args]) {
       console.log(JSON.stringify({ locked: s.locked, country: s.country || null, countryName: s.countryName || null, mode: s.mode || null, modeLabel: s.modeLabel || null, lockedAt: s.lockedAt || null, lockedBy: s.lockedBy || null, serverId: s.serverId || null, host: s.host, suggestion: s.suggestion || undefined })); return 0;
     }
     if (cmd === 'lock-deployment') {
-      // gt-log lock-deployment <country code> [mode] --confirm "<country name>"   (PERMANENT)
+      // gt-edge-em lock-deployment <country code> [mode] --confirm "<country name>"   (PERMANENT)
       const i = args.indexOf('--confirm'); const confirm = i >= 0 ? args[i + 1] : ''; const pos = args.filter((a, j) => j !== i && j !== i + 1);
-      if (!pos[0] || !confirm) { console.error('usage: gt-log lock-deployment <country code> [mode] --confirm "<country name>"   (permanent: can never be changed)'); return 2; }
+      if (!pos[0] || !confirm) { console.error('usage: gt-edge-em lock-deployment <country code> [mode] --confirm "<country name>"   (permanent: can never be changed)'); return 2; }
       const s = await deployment.lock({ country: pos[0], mode: pos[1], confirm }, actor);
       console.log(`LOCKED to ${s.countryName} (${s.modeLabel}) and bound to this host. This can never be changed.`); return 0;
+    }
+    if (cmd === 'record-migration') {
+      // written by install-gt-edge-endpoint-manager.sh --migrate after the new service is healthy on the old data
+      const v = (f) => { const i = args.indexOf(f); return i >= 0 ? String(args[i + 1] || '').slice(0, 200) : null; };
+      const s = await deployment.status({ withLists: false });
+      await store.audit('install.migrate', { subject: 'installer', method: 'cli', role: 'admin' }, { from: v('--from'), stack: v('--stack'), version: require('../package.json').version, deploymentLocked: !!s.locked, country: s.country || null, hostMatches: s.host ? s.host.matches : null },
+        `Migrated from GT Log Server (${v('--from')}) to GT Edge Endpoint Manager ${require('../package.json').version}; data, users, keys and the Deployment country lock kept`);
+      console.log(JSON.stringify({ ok: true })); return 0;
     }
     if (cmd === 'migrate') { console.log('Migrations are up to date.'); return 0; }
     if (cmd === 'verify') { const r = await store.verify(); await store.audit('verify', actor, { ok: r.ok, checked: r.checked }, r.ok ? `Integrity check passed (${r.checked} records)` : `Integrity check FAILED at record ${r.seq}`); console.log(JSON.stringify(r, null, 2)); return r.ok ? 0 : 1; }
@@ -75,13 +84,13 @@ async function main([cmd, ...args]) {
     if (cmd === 'backup-now') { const r = await createBackups({ cfg, db, store, deployment }).run(actor, 'cli'); console.log(JSON.stringify(r, null, 2)); return 0; }
     if (cmd === 'backup-list') { for (const o of await createBackups({ cfg, db, store }).list()) console.log(`${o.lastModified}  ${String(o.size).padStart(12)}  ${o.key}`); return 0; }
     if (cmd === 'restore') {
-      // gt-log restore <object-name | local file> [--lock-country <CC> [--mode <mode>] --confirm "<country name>"]
+      // gt-edge-em restore <object-name | local file> [--lock-country <CC> [--mode <mode>] --confirm "<country name>"]
       // into an EMPTY database; see docs/BACKUP.md. A watermarked backup needs a server locked to the same country:
       // --lock-country locks this fresh server (PERMANENTLY, bound to this host) before the restore.
       const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
       const lockAs = opt('--lock-country') ? { country: opt('--lock-country'), mode: opt('--mode'), confirm: opt('--confirm') || '' } : null;
       const src = args.find((a, i) => !a.startsWith('--') && !['--lock-country', '--mode', '--confirm'].includes(args[i - 1]));
-      if (!src) { console.error('usage: gt-log restore <backup object name or local .gtobk file> [--lock-country <CC> [--mode <mode>] --confirm "<country name>"]'); return 2; }
+      if (!src) { console.error('usage: gt-edge-em restore <backup object name or local .gtobk file> [--lock-country <CC> [--mode <mode>] --confirm "<country name>"]'); return 2; }
       let source = src;
       if (!require('fs').existsSync(src)) { const b = cfg.backup; source = await createS3({ endpoint: b.endpoint, region: b.region, bucket: b.bucket, prefix: b.prefix, accessKeyId: b.accessKeyId, secretAccessKey: b.secretAccessKey, pathStyle: b.pathStyle }).get(src); }
       const r = await restore({ db, store, cfg, source, actor, deployment, lockAs });
@@ -91,7 +100,7 @@ async function main([cmd, ...args]) {
     if (cmd === 'cert-info') { const t = require('./desktopconfig').tlsInfo(cfg); console.log(JSON.stringify(t || { sha256: null, note: 'no certificate served by the app (Cloudflare mode)' })); return 0; }
     if (cmd === 'desktop-config') {
       const fromStdin = args.includes('--passphrase-stdin'); const pos = args.filter((a) => a !== '--passphrase-stdin');
-      if (!pos[0]) { console.error('usage: gt-log desktop-config <label> [days] [--passphrase-stdin]'); return 2; }
+      if (!pos[0]) { console.error('usage: gt-edge-em desktop-config <label> [days] [--passphrase-stdin]'); return 2; }
       let pass = process.env.GTLOG_CONFIG_PASSPHRASE || '';
       if (fromStdin) { pass = await new Promise((res) => { let d = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', (c) => (d += c)); process.stdin.on('end', () => res(d.replace(/\r?\n$/, ''))); }); }
       const { createDesktopConfigs } = require('./desktopconfig');
@@ -102,7 +111,7 @@ async function main([cmd, ...args]) {
       // Console users (0.6.2). Passwords are generated by the server, stored only as a scrypt hash, printed once here and
       // never written to a log or the audit trail. Run inside the app container: docker compose exec -T app node src/cli.js ...
       const users = createUsers({ db, store }); const email = args[0];
-      const need = (n, u) => { if (args.length < n) { console.error('usage: gt-log ' + u); return false; } return true; };
+      const need = (n, u) => { if (args.length < n) { console.error('usage: gt-edge-em ' + u); return false; } return true; };
       if (cmd === 'list-users') { for (const u of await users.list()) console.log(`${u.email}\t${u.role}\t${u.pending ? 'pending' : u.disabled ? 'disabled' : 'active'}\t${u.local ? 'password' : 'single sign-on'}\t${u.lastLoginAt || 'never signed in'}`); return 0; }
       if (cmd === 'ensure-admin') {
         if (!need(1, 'ensure-admin <email> [name]')) return 2;
