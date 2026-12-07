@@ -2,6 +2,24 @@
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
 
+## 0.6.1
+
+### Scope
+
+Installer fix for virtual machines whose CPU type hides AVX2.
+
+### Changes
+
+1. **Cause.** The 0.6.0 image build stopped with exit code 132 (illegal instruction) at the DuckDB extension download step. That step loaded the native DuckDB library only to ask it for its version and platform, and the library needs the AVX2 CPU feature, which generic VM CPU types (for example Proxmox kvm64) do not report. Reproduced and confirmed: DuckDB 2.0.1 stops with an illegal instruction on a CPU model without AVX2 and runs on Haswell and newer.
+2. **Installer checks the CPU first.** `install.sh` now tells you before anything is installed when AVX2 is missing, how to fix it (VM CPU type `host`), and offers `--allow-no-avx2` (or `OBS_ALLOW_NO_AVX2=yes`) to install anyway with streaming to object storage turned off.
+3. **The build no longer loads DuckDB.** `scripts/fetch-duckdb-extensions.js` reads the DuckDB version from the installed package and the platform from the CPU architecture, and with `--soft` (used by the Dockerfile) a failed download warns instead of failing the build.
+4. **The server cannot be crashed by the CPU.** Streaming and archive reads check for AVX2 before loading DuckDB and report a plain error instead of terminating the process. Everything else keeps working.
+5. Package and installer version 0.6.1. New test `test/cpu.test.js`.
+
+### Security and audit impact
+
+None. No change to what is stored, encrypted or sent.
+
 ## 0.6.0 (pre-release, internal)
 
 ### Scope

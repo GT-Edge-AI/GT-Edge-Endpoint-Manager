@@ -25,14 +25,17 @@
 #   Backups (optional): OBS_BACKUP_PROVIDER=s3|r2|b2|minio, OBS_BACKUP_BUCKET, OBS_BACKUP_REGION, OBS_BACKUP_ENDPOINT (minio, or to override),
 #                       OBS_BACKUP_R2_ACCOUNT_ID (r2), OBS_BACKUP_KEY_ID, OBS_BACKUP_APP_KEY (Backblaze: keyID and applicationKey), OBS_BACKUP_SCHEDULE
 #   Streaming (optional, needs the backup storage): OBS_LAKE_ENABLED=yes|no (default yes when storage is set), OBS_LAKE_FLUSH_SECONDS
+#   CPU without AVX2 (some virtual machines hide it): --allow-no-avx2 or OBS_ALLOW_NO_AVX2=yes installs anyway, with streaming off
 set -euo pipefail
 
-INSTALLER_VERSION="0.6.0"
+INSTALLER_VERSION="0.6.1"
 INSTALL_DIR=""          # default /opt/gt-log; an existing installation in /opt/gt-obs (before the rename) is kept in place
 STACK_NAME="gt-log"     # host names: compose project, /var/lib/<name>, /etc/<name>, LUKS mapper, tunnel; gt-obs on older installs
 MODE=""
 UNATTENDED=false
 SKIP_DOCKER_INSTALL=false
+ALLOW_NO_AVX2=false
+NO_AVX2=false           # set by check_cpu when the CPU does not report AVX2
 MIN_RAM_GB=2
 MIN_DISK_GB=10
 SOURCE_REPO="${OBS_SOURCE_REPO:-https://github.com/GT-Edge-AI/GT-Edge-Log-Server.git}"
@@ -57,7 +60,7 @@ ask() {  # ask "Question" default -> REPLY
 }
 yesno() { ask "$1 (y/n)" "${2:-y}"; [[ "$REPLY" =~ ^[Yy] ]]; }
 
-show_help() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; }
+show_help() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; }
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -67,6 +70,7 @@ parse_args() {
       -m|--mode) MODE="$2"; shift ;;
       -u|--unattended) UNATTENDED=true ;;
       --skip-docker-install) SKIP_DOCKER_INSTALL=true ;;
+      --allow-no-avx2) ALLOW_NO_AVX2=true ;;
       *) die "Unknown option: $1 (see --help)" ;;
     esac; shift
   done
@@ -101,6 +105,30 @@ check_resources() {
   disk_gb=$(df -BG --output=avail "$(dirname "$INSTALL_DIR")" | tail -1 | tr -dc '0-9')
   [[ ${ram_gb:-0} -ge $MIN_RAM_GB ]] && ok "Memory: ${ram_gb} GB" || warn "Memory: ${ram_gb} GB (recommended ${MIN_RAM_GB} GB+)"
   [[ ${disk_gb:-0} -ge $MIN_DISK_GB ]] && ok "Free disk: ${disk_gb} GB" || die "Free disk: ${disk_gb} GB (need ${MIN_DISK_GB} GB+)"
+}
+
+# The embedded DuckDB engine (streaming to object storage, archive reads) needs an x86-64 CPU with AVX2. On a CPU that
+# does not report it, the engine crashes with "Illegal instruction" (exit code 132). Virtual machines often hide AVX2
+# behind a generic CPU type, so say so up front, before anything is installed. (0.6.1)
+check_cpu() {
+  [[ "$(uname -m)" == "x86_64" ]] || return 0
+  local flags; flags=$(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null || true)
+  [[ -n "$flags" ]] || { warn "Could not read the CPU features; continuing"; return 0; }
+  if [[ " $flags " == *" avx2 "* ]]; then ok "CPU supports AVX2"; return 0; fi
+  NO_AVX2=true
+  echo ""; err "This machine's CPU does not report AVX2."
+  echo "  GT Log Server's streaming and archive engine (DuckDB) needs it, and would stop with 'Illegal instruction' (exit code 132)."
+  echo "  This is almost always a virtual machine whose CPU type hides it. To fix it:"
+  echo "    Proxmox:        VM > Hardware > Processors > Type: host   (then stop and start the VM)"
+  echo "    KVM / libvirt:  CPU mode host-passthrough"
+  echo "    VMware / Hyper-V / cloud: choose a CPU type or instance family with AVX2 (Intel Haswell 2013 / AMD 2015 or newer)"
+  echo "  Check with:  grep -o -w avx2 /proc/cpuinfo | sort -u     (it should print: avx2)"
+  if [[ "${OBS_ALLOW_NO_AVX2:-}" =~ ^(yes|true|1)$ ]]; then ALLOW_NO_AVX2=true; fi
+  if ! $ALLOW_NO_AVX2 && ! $UNATTENDED; then
+    echo ""; yesno "Install anyway, with streaming to object storage turned off? (Everything else works.)" "n" && ALLOW_NO_AVX2=true || true
+  fi
+  $ALLOW_NO_AVX2 || die "Stopping before anything is installed. Change the CPU type and run this installer again (or use --allow-no-avx2)."
+  warn "Continuing without AVX2: streaming to object storage and archive reads will be off."
 }
 
 # ---------- dependencies ----------
@@ -368,6 +396,7 @@ setup_backup() {
   ok "Backups configured: $prov, bucket $bucket, schedule '$sched' (UTC). Test it in the web console > Backups."
   # Near-real-time streaming of every record to the same bucket as an Iceberg table (docs/SQL_ANALYTICS.md)
   local lake="${OBS_LAKE_ENABLED:-}"
+  if $NO_AVX2; then lake=no; info "Streaming is off on this CPU (no AVX2)."; fi
   if [[ -z "$lake" ]]; then if $UNATTENDED; then lake=yes; else yesno "Also stream every record to this bucket every few seconds (lets local retention free disk space safely)?" "y" && lake=yes || lake=no; fi; fi
   case "$lake" in yes|true|1) BACKUP_ENV+=("OBS_LAKE_ENABLED=true" "OBS_LAKE_FLUSH_SECONDS=${OBS_LAKE_FLUSH_SECONDS:-5}"); ok "Streaming to object storage: on (every ${OBS_LAKE_FLUSH_SECONDS:-5} s)." ;; esac
 }
@@ -454,7 +483,7 @@ main() {
   parse_args "$@"
   resolve_names
   header
-  check_root; check_os; check_resources
+  check_root; check_os; check_resources; check_cpu
   if [[ -z "$MODE" ]]; then
     echo "How should GT Edge Desktop apps reach this server?"
     echo "  1) Cloudflare hostname, like the GT Edge AI OS server (recommended for apps outside your network)"

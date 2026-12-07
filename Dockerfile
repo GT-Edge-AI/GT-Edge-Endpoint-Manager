@@ -10,7 +10,8 @@ COPY src ./src
 COPY scripts ./scripts
 # The DuckDB extensions (httpfs, iceberg, avro) are fetched once at build time for this image's platform and loaded
 # from disk; the running server never downloads code.
-RUN node scripts/fetch-duckdb-extensions.js && chmod -R a-w vendor
+# --soft: a failed download must not fail the whole build (0.6.1); the script does not load the native DuckDB library.
+RUN node scripts/fetch-duckdb-extensions.js --soft && mkdir -p vendor/duckdb-extensions && chmod -R a-w vendor
 COPY migrations ./migrations
 COPY public ./public
 COPY client ./client

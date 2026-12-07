@@ -41,6 +41,8 @@ Then:
 2. Go to **API keys** and issue a key for each Desktop app.
 3. In GT Edge Desktop, open **Settings → Log**, turn it on, paste the server address and key, choose what to send and press **Test connection**.
 
+If you run the server in a virtual machine, set the VM's CPU type to **host** (Proxmox: Hardware, Processors, Type: host; KVM: host-passthrough). The embedded engine for streaming and archive reads needs the AVX2 CPU feature, which generic CPU types hide. The installer checks this first and tells you if it is missing.
+
 ## Documentation
 
 - [Deploying and operating](docs/DEPLOY.md)

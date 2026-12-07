@@ -2,7 +2,7 @@
 
 ## Quick install (recommended)
 
-On an Ubuntu 22.04+ or Debian 12+ server (2 GB RAM, 10 GB disk minimum):
+On an Ubuntu 22.04+ or Debian 12+ server (2 GB RAM, 10 GB disk minimum). On x86_64 the CPU must report AVX2 (Intel Haswell 2013 / AMD 2015 or newer); in a virtual machine set the CPU type to `host` (Proxmox) or host-passthrough (KVM), because generic CPU types hide it. The installer checks first and stops with instructions (exit code 132 / "Illegal instruction" in the image build was this problem in 0.6.0). `--allow-no-avx2` installs anyway with streaming to object storage and archive reads turned off:
 
 ```bash
 git clone <this repository> gt-log && cd gt-log
