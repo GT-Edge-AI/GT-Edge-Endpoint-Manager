@@ -26,6 +26,10 @@
 #                       OBS_BACKUP_R2_ACCOUNT_ID (r2), OBS_BACKUP_KEY_ID, OBS_BACKUP_APP_KEY (Backblaze: keyID and applicationKey), OBS_BACKUP_SCHEDULE
 #   Streaming (optional, needs the backup storage): OBS_LAKE_ENABLED=yes|no (default yes when storage is set), OBS_LAKE_FLUSH_SECONDS
 #   CPU without AVX2 (some virtual machines hide it): --allow-no-avx2 or OBS_ALLOW_NO_AVX2=yes installs anyway, with streaming off
+#   After install, any time:  sudo ./install.sh --validate                     check the whole installation, pass or fail per item
+#                             sudo ./install.sh --reset-admin [email]          new super admin password (shown once on this terminal)
+#                             sudo ./install.sh --add-user <email> <admin|auditor|security> [name]
+#   Super admin at install:   OBS_ADMIN_EMAIL (default admin@gt-log.local)
 set -euo pipefail
 
 INSTALLER_VERSION="0.6.2"
@@ -34,6 +38,8 @@ STACK_NAME="gt-log"     # host names: compose project, /var/lib/<name>, /etc/<na
 MODE=""
 UNATTENDED=false
 SKIP_DOCKER_INSTALL=false
+ACTION=""              # install (default) | validate | reset-admin | add-user
+ACTION_ARGS=()
 ALLOW_NO_AVX2=false
 NO_AVX2=false           # set by check_cpu when the CPU does not report AVX2
 MIN_RAM_GB=2
@@ -60,7 +66,7 @@ ask() {  # ask "Question" default -> REPLY
 }
 yesno() { ask "$1 (y/n)" "${2:-y}"; [[ "$REPLY" =~ ^[Yy] ]]; }
 
-show_help() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; }
+show_help() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -71,6 +77,9 @@ parse_args() {
       -u|--unattended) UNATTENDED=true ;;
       --skip-docker-install) SKIP_DOCKER_INSTALL=true ;;
       --allow-no-avx2) ALLOW_NO_AVX2=true ;;
+      --validate) ACTION=validate ;;
+      --reset-admin) ACTION=reset-admin; [[ "${2:-}" != "" && "${2:-}" != -* ]] && { ACTION_ARGS=("$2"); shift; } ;;
+      --add-user) ACTION=add-user; while [[ "${2:-}" != "" && "${2:-}" != -* && ${#ACTION_ARGS[@]} -lt 3 ]]; do ACTION_ARGS+=("$2"); shift; done ;;
       *) die "Unknown option: $1 (see --help)" ;;
     esac; shift
   done
@@ -421,6 +430,7 @@ write_env() {
 start_services() {
   cd "$INSTALL_DIR"
   local profile=(); [[ "$MODE" == "cloudflare" ]] && profile=(--profile cloudflare)
+  PROFILE=("${profile[@]}"); PORT=8088
   info "Building and starting (first run takes a few minutes)"
   docker compose "${profile[@]}" build -q
   docker compose "${profile[@]}" up -d
@@ -490,12 +500,18 @@ show_result() {
   echo "  Web console and Desktop address:  $PUBLIC_URL"
   echo "  Desktop apps send to:             $PUBLIC_URL/v1/ingest  (HTTPS, TLS 1.3)"
   echo ""
-  echo "  Next step: open $PUBLIC_URL in a browser and sign in with the setup token:"
-  echo "    sudo cat $INSTALL_DIR/secrets/obs_admin_token"
-  echo "  The setup guide then walks you through your admin account, object storage (with a connection test),"
-  echo "  streaming, encryption, backups, users, single sign-on and your first Desktop API key. No other commands needed."
+  if [[ "${ADMIN_SHOWN:-false}" == "true" ]]; then
+    echo "  Next step: open $PUBLIC_URL and sign in as ${ADMIN_EMAIL:-the super admin} with the password shown above (shown once; scroll up)."
+    echo "  Lost it? sudo ./install.sh --reset-admin"
+  else
+    echo "  Next step: open $PUBLIC_URL and sign in with your super admin account (new password: sudo ./install.sh --reset-admin)."
+  fi
+  echo "  The setup guide then walks you through object storage (with a connection test), streaming, encryption, backups,"
+  echo "  more users, single sign-on and your first Desktop API key. Add users in Settings, or: sudo ./install.sh --add-user"
+  echo "  Check everything any time:  sudo ./install.sh --validate"
   echo ""
-  echo "  The setup token stays valid as a break-glass sign-in. Restore from backup: docs/BACKUP.md"
+  echo "  Break-glass sign-in with the setup token (kept for emergencies): sudo cat $INSTALL_DIR/secrets/obs_admin_token"
+  echo "  Restore from backup: docs/BACKUP.md"
   if [[ "${NEW_BACKUP_KEY:-false}" == "true" ]]; then
     warn "Back up $INSTALL_DIR/secrets/backup_keys separately from the backups themselves. Backups cannot be restored without it."
   fi
@@ -505,10 +521,160 @@ show_result() {
   fi
 }
 
+
+# ---------- an installation that already exists: validate, super admin, users (0.6.2) ----------
+# Reads what install.sh wrote to .env so these actions work any time after the install.
+load_install() {
+  [[ -f "$INSTALL_DIR/.env" && -f "$INSTALL_DIR/docker-compose.yml" ]] || die "No installation found in $INSTALL_DIR. Run: sudo ./install.sh"
+  local u; u=$(sed -n 's/^OBS_PUBLIC_URL=//p' "$INSTALL_DIR/.env" | tail -1); [[ -n "$u" ]] && PUBLIC_URL="$u"
+  if grep -q '^OBS_TLS_CERT=' "$INSTALL_DIR/.env"; then MODE=ip; else MODE=cloudflare; fi
+  PROFILE=(); [[ "$MODE" == "cloudflare" ]] && PROFILE=(--profile cloudflare)
+  PORT=$(sed -n 's/^OBS_PUBLISHED_PORT=//p' "$INSTALL_DIR/.env" | tail -1); PORT="${PORT:-8088}"
+  cd "$INSTALL_DIR"
+}
+dc() { docker compose "${PROFILE[@]}" "$@"; }
+
+VAL_PASS=0; VAL_FAIL=0; VAL_WARN=0
+v_pass() { VAL_PASS=$((VAL_PASS+1)); echo -e "  ${GREEN}PASS${NC}  $1"; }
+v_fail() { VAL_FAIL=$((VAL_FAIL+1)); echo -e "  ${RED}FAIL${NC}  $1"; [[ -n "${2:-}" ]] && echo -e "        $2"; return 0; }
+v_warn() { VAL_WARN=$((VAL_WARN+1)); echo -e "  ${YELLOW}NOTE${NC}  $1"; }
+
+# Checks the installation end to end and can be rerun at any time: sudo ./install.sh --validate
+# Exit code 0 when nothing failed. Prints no secrets.
+validate_install() {
+  VAL_PASS=0; VAL_FAIL=0; VAL_WARN=0
+  echo ""; echo -e "${BLUE}Validating GT Log Server ($INSTALL_DIR, ${MODE} mode, $PUBLIC_URL)${NC}"; echo ""
+  local out code
+  # 1 containers
+  if [[ -n "$(dc ps --status running -q app 2>/dev/null)" ]]; then v_pass "App container is running"; else v_fail "App container is not running" "Look at: cd $INSTALL_DIR && docker compose logs --tail 50 app"; fi
+  if [[ -n "$(dc ps --status running -q db 2>/dev/null)" ]]; then v_pass "Database container is running"; else v_fail "Database container is not running" "Look at: cd $INSTALL_DIR && docker compose logs --tail 50 db"; fi
+  if [[ "$MODE" == "cloudflare" ]]; then
+    if [[ -n "$(dc ps --status running -q cloudflared 2>/dev/null)" ]]; then v_pass "Cloudflare tunnel container is running"; else v_fail "Cloudflare tunnel container is not running" "cd $INSTALL_DIR && docker compose --profile cloudflare up -d"; fi
+  fi
+  # 2 database
+  if out=$(dc exec -T db pg_isready -U obs -d obs -h 127.0.0.1 2>&1); then v_pass "Database accepts connections (PostgreSQL: $(echo "$out" | sed 's/^[^-]*- //'))"; else v_fail "Database is not reachable" "$out"; fi
+  # 3 server health from inside the container, which also proves the app reaches its database over TLS
+  if out=$(dc exec -T app node scripts/healthcheck.js 2>&1) && grep -q '"db":"up"' <<<"$out"; then v_pass "Server is healthy and connected to its database (inside the container)"; else v_fail "Server health check inside the container" "$out"; fi
+  # 4 health over the real address, as a Desktop app or browser would see it
+  local scheme=https curlopt=(-ksS -m 10 --tlsv1.3) url="$PUBLIC_URL"
+  if [[ "$MODE" == "cloudflare" ]]; then url="http://127.0.0.1:$PORT"; scheme=http; curlopt=(-sS -m 10); fi
+  if ! command -v curl >/dev/null; then v_warn "curl is not installed; skipping the checks from this machine"
+  else
+    if out=$(curl "${curlopt[@]}" "$url/healthz" 2>&1) && grep -q '"ok":true' <<<"$out"; then
+      v_pass "$([[ $scheme == https ]] && echo "HTTPS (TLS 1.3, certificate not verified because it may be self-signed)" || echo "HTTP on this machine behind the tunnel"): $url/healthz answers ok"
+    else v_fail "$url/healthz did not answer ok" "$out"; fi
+    # 5 the ingest endpoint that Desktop apps use must answer; without a key it must refuse (401/403), not be missing or broken
+    code=$(curl "${curlopt[@]}" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' "$url/v1/ingest" 2>/dev/null || true)
+    case "$code" in 400|401|403|422) v_pass "Ingest endpoint $PUBLIC_URL/v1/ingest responds (HTTP $code without a key, as it should)" ;;
+      000|"") v_fail "Ingest endpoint did not answer" "Could not connect to $url/v1/ingest" ;;
+      *) v_fail "Ingest endpoint answered HTTP $code" "Expected 401 without an API key" ;; esac
+    if out=$(curl "${curlopt[@]}" "$url/v1/info" 2>&1) && grep -q '"product"' <<<"$out"; then v_pass "Server identifies itself: $(echo "$out" | jq -r '"\(.product) \(.version)"' 2>/dev/null || echo ok)"; else v_fail "/v1/info did not answer" "$out"; fi
+  fi
+  # 6 certificates
+  local crt="$INSTALL_DIR/certs/https/server.crt"
+  if [[ "$MODE" == "ip" ]]; then
+    if [[ -s "$crt" ]] && openssl x509 -in "$crt" -noout >/dev/null 2>&1; then
+      local exp; exp=$(openssl x509 -in "$crt" -noout -enddate | cut -d= -f2)
+      if openssl x509 -in "$crt" -noout -checkend 0 >/dev/null; then
+        if openssl x509 -in "$crt" -noout -checkend 2592000 >/dev/null; then v_pass "HTTPS certificate present, valid until $exp"; else v_warn "HTTPS certificate expires soon ($exp). Replace it before then."; fi
+      else v_fail "HTTPS certificate has expired ($exp)" "Put a new server.crt and server.key in $INSTALL_DIR/certs/https and run: docker compose up -d"; fi
+    else v_fail "HTTPS certificate is missing or unreadable" "$crt"; fi
+  fi
+  if [[ -s "$INSTALL_DIR/certs/db/server.crt" && -s "$INSTALL_DIR/certs/db/ca.crt" ]]; then v_pass "Database TLS certificate present"; else v_fail "Database TLS certificate is missing" "$INSTALL_DIR/certs/db"; fi
+  # 7 firewall
+  if [[ "$MODE" == "ip" ]]; then
+    if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+      if ufw status | grep -Eq "(^|[^0-9])$PORT(/tcp)?[[:space:]]+ALLOW"; then v_pass "Firewall (ufw) allows port $PORT"; else v_fail "Firewall (ufw) is on and does not allow port $PORT" "Run: sudo ufw allow $PORT/tcp"; fi
+    else v_pass "Firewall: ufw is not active here, so it is not blocking port $PORT"; fi
+  fi
+  # 8 encrypted volume, when one was created
+  local pgdata; pgdata=$(sed -n 's/^OBS_PGDATA=//p' "$INSTALL_DIR/.env" | tail -1)
+  if [[ -n "$pgdata" ]]; then
+    if mountpoint -q "$(dirname "$pgdata")"; then v_pass "Encrypted database volume is mounted ($(dirname "$pgdata"))"; else v_fail "Encrypted database volume is not mounted" "$(dirname "$pgdata")"; fi
+  else v_warn "The database is not on a separate encrypted volume (the host disk's own encryption applies)"; fi
+  # 9 secrets and the super admin
+  local f miss=""; for f in pg_password obs_admin_token obs_encryption_keys backup_keys; do [[ -s "$INSTALL_DIR/secrets/$f" ]] || miss="$miss $f"; done
+  if [[ -z "$miss" ]]; then v_pass "Secrets present (database password, setup token, encryption keys)"; else v_fail "Missing secret files:$miss" "$INSTALL_DIR/secrets"; fi
+  if out=$(dc exec -T app node src/cli.js list-users 2>&1); then
+    if grep -Eq $'\tadmin\tactive\tpassword\t' <<<"$out"; then v_pass "A super admin account exists ($(grep -Ec $'\tactive\t' <<<"$out") active user(s) in total)"
+    else v_fail "No active super admin with a password" "Run: sudo ./install.sh --reset-admin"; fi
+  else v_fail "Could not list users" "$out"; fi
+  # 10 audit chain
+  if out=$(dc exec -T app node src/cli.js verify 2>&1) && grep -q '"ok": true' <<<"$out"; then v_pass "Audit hash chain verifies ($(echo "$out" | sed -n 's/.*"checked": \([0-9]*\).*/\1/p') records)"; else v_fail "Audit hash chain check failed" "$(echo "$out" | head -3)"; fi
+  echo ""
+  if [[ $VAL_FAIL -eq 0 ]]; then echo -e "${GREEN}All checks passed${NC} ($VAL_PASS passed, $VAL_WARN note(s)). Run again any time: sudo ./install.sh --validate"; return 0; fi
+  echo -e "${RED}$VAL_FAIL check(s) failed${NC} ($VAL_PASS passed). Fix the items above and run: sudo ./install.sh --validate"; return 1
+}
+
+# Shows a one-time secret on this terminal only. It is written to /dev/tty, so it is not in a redirected install log or in
+# a transcript of stdout. With no terminal (unattended runs) it goes to a root-only file and the file name is printed.
+show_once() {  # show_once "<label>" "<secret>"
+  if { : >/dev/tty; } 2>/dev/null; then printf '%s\n' "$1" >/dev/tty; return 0; fi
+  local f="$INSTALL_DIR/secrets/first-admin-password.txt"; ( umask 077; printf '%s\n' "$2" > "$f" ); chmod 600 "$f"
+  echo "  No terminal to show it on. Saved, readable by root only, in: $f  (delete it after you have signed in)"
+}
+
+# Creates the super admin if there is none; with reset=true (or --reset-admin) sets a new password. The server generates
+# the password, stores only a scrypt hash, and the installer prints it once. Nothing is written to a log or the audit trail.
+setup_admin() {  # setup_admin [reset-email]
+  local email="${1:-${OBS_ADMIN_EMAIL:-}}" out pw
+  if [[ -z "$email" ]]; then
+    local existing; existing=$(dc exec -T app node src/cli.js list-users 2>/dev/null | awk -F'\t' '$2=="admin" && $3=="active" && $4=="password" {print $1; exit}' || true)
+    if [[ -n "$existing" ]]; then email="$existing"; else
+      echo ""; echo "  Super admin sign-in. Use the email you will sign in with; a real company address also lets single sign-on match it later."
+      ask "Super admin email" "admin@gt-log.local"; email="$REPLY"
+    fi
+  fi
+  if [[ "${ACTION:-}" == "reset-admin" ]]; then
+    out=$(dc exec -T app node src/cli.js reset-password "$email" 2>&1) || { if grep -q 'no such user' <<<"$out"; then out=$(dc exec -T app node src/cli.js ensure-admin "$email" 2>&1) || die "Could not create the super admin: $out"; else die "Could not reset the password: $out"; fi; }
+  else
+    out=$(dc exec -T app node src/cli.js ensure-admin "$email" 2>&1) || die "Could not create the super admin: $out"
+  fi
+  pw=$(sed -n 's/^PASSWORD //p' <<<"$out")
+  if [[ -z "$pw" ]]; then ok "Super admin already exists: $email (password unchanged). To set a new one: sudo ./install.sh --reset-admin"; ADMIN_SHOWN=false; return 0; fi
+  ADMIN_SHOWN=true; ADMIN_EMAIL="$email"
+  show_once "$(printf '\n  ================ SUPER ADMIN LOGIN (shown once) ================\n    Address:   %s\n    Username:  %s\n    Password:  %s\n    You will be asked to choose a new password at first sign-in.\n  ================================================================\n' "$PUBLIC_URL" "$email" "$pw")" "$pw"
+  ok "Super admin ready: $email (the password is stored only as a hash in the database)"
+}
+
+add_user_cli() {
+  local email="${ACTION_ARGS[0]:-}" role="${ACTION_ARGS[1]:-}" name="${ACTION_ARGS[2]:-}"
+  [[ -n "$email" ]] || { ask "Email of the new user" ""; email="$REPLY"; }
+  [[ -n "$role" ]] || { ask "Role: admin (manages the server and users), auditor (read, search, export), security (events and access logs)" "auditor"; role="$REPLY"; }
+  local out; out=$(dc exec -T app node src/cli.js add-user "$email" "$role" ${name:+"$name"} 2>&1) || die "Could not add the user: $out"
+  local pw; pw=$(sed -n 's/^PASSWORD //p' <<<"$out")
+  show_once "$(printf '\n  ================ NEW USER (shown once) ================\n    Address:   %s\n    Username:  %s   (role: %s)\n    Password:  %s\n    They choose a new password at first sign-in.\n  =======================================================\n' "$PUBLIC_URL" "$email" "$role" "$pw")" "$pw"
+  ok "Added $email as $role"
+}
+
+menu() {
+  echo "What would you like to do?"
+  echo "  1) Install or upgrade"
+  echo "  2) Validate the installation (checks everything, can be run any time)"
+  echo "  3) Show a new super admin password (resets it)"
+  echo "  4) Add a user"
+  echo "  5) Quit"
+  ask "Choose" "1"
+  case "$REPLY" in 2) ACTION=validate ;; 3) ACTION=reset-admin ;; 4) ACTION=add-user ;; 5) exit 0 ;; *) ACTION="" ;; esac
+}
+
+run_action() {
+  resolve_names; check_root
+  command -v docker >/dev/null || die "Docker is not installed. Run: sudo ./install.sh"
+  load_install
+  case "$ACTION" in
+    validate) validate_install ;;
+    reset-admin) setup_admin "${ACTION_ARGS[0]:-}" ;;
+    add-user) add_user_cli ;;
+  esac
+}
+
 main() {
   parse_args "$@"
   resolve_names
   header
+  if [[ -z "$ACTION" && ! $UNATTENDED && -t 0 && -f "$INSTALL_DIR/.env" ]]; then menu; fi
+  if [[ -n "$ACTION" ]]; then run_action; exit $?; fi
   check_root; check_os; check_resources; check_cpu
   if [[ -z "$MODE" ]]; then
     echo "How should GT Edge Desktop apps reach this server?"
@@ -527,6 +693,8 @@ main() {
   write_env
   start_services
   create_systemd_service
+  ADMIN_SHOWN=false; setup_admin
+  validate_install || warn "Some checks failed. Details above; run again any time with: sudo ./install.sh --validate"
   show_result
 }
 # Run main only when executed (tests source this file to exercise the functions).

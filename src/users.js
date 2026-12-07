@@ -15,7 +15,7 @@ async function checkPassword(pw, stored) {
   const got = await scrypt(String(pw), Buffer.from(salt, 'base64')); const want = Buffer.from(hash, 'base64');
   return got.length === want.length && crypto.timingSafeEqual(got, want);
 }
-const tempPassword = () => crypto.randomBytes(12).toString('base64url');
+const tempPassword = () => crypto.randomBytes(18).toString('base64url');   // 24 characters (0.6.2; was 16)
 const normEmail = (e) => String(e || '').trim().toLowerCase();
 function checkStrength(pw) { if (typeof pw !== 'string' || pw.length < 12) throw httpErr(400, 'the password must be at least 12 characters'); if (pw.length > 200) throw httpErr(400, 'the password is too long'); }
 
@@ -23,13 +23,13 @@ function createUsers({ db, store }) {
   const pub = (u) => ({ email: u.email, name: u.name, role: u.role, local: !!u.password_hash, mustChange: u.must_change, disabled: u.disabled, createdAt: u.created_at, createdBy: u.created_by, lastLoginAt: u.last_login_at, locked: !!(u.locked_until && new Date(u.locked_until) > new Date()) });
   async function list() { return (await db.all('SELECT * FROM users ORDER BY email')).map(pub); }
   async function get(email) { return db.get('SELECT * FROM users WHERE email = $1', [normEmail(email)]); }
-  async function create({ email, name, role, password, sso }, actor) {
+  async function create({ email, name, role, password, sso, mustChange: forceChange }, actor) {
     const e = normEmail(email);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw httpErr(400, 'enter a valid email address');
     if (!ROLES.includes(role)) throw httpErr(400, 'role must be admin, auditor or security');
     if (await get(e)) throw httpErr(409, 'a user with this email already exists');
     let temp = null; let hash = null; let mustChange = false;
-    if (!sso) { if (password) { checkStrength(password); hash = await hashPassword(password); } else { temp = tempPassword(); hash = await hashPassword(temp); mustChange = true; } }
+    if (!sso) { if (password) { checkStrength(password); hash = await hashPassword(password); mustChange = !!forceChange; } else { temp = tempPassword(); hash = await hashPassword(temp); mustChange = true; } }
     await db.run('INSERT INTO users (email, name, role, password_hash, must_change, created_by) VALUES ($1,$2,$3,$4,$5,$6)', [e, name ? String(name).slice(0, 120) : null, role, hash, mustChange, actor.subject]);
     await store.audit('user.create', actor, { email: e, role, signIn: sso ? 'single sign-on' : 'password' }, `Added user ${e} (${role}${sso ? ', single sign-on' : ''})`);
     return { user: pub(await get(e)), temporaryPassword: temp };

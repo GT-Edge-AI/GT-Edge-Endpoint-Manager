@@ -35,9 +35,11 @@ The installer guides you through two choices:
 
 It installs Docker, creates every secret and certificate, starts the server with PostgreSQL, and prints the address to open.
 
+The installer ends by showing a super admin sign-in (once, on your terminal) and checking the whole installation. You can check it again any time with `sudo ./install.sh --validate`, and show a new super admin password with `sudo ./install.sh --reset-admin`.
+
 Then:
 
-1. Open the address and sign in.
+1. Open the address and sign in as the super admin. Add the people who will manage the server under Settings, Users.
 2. Go to **API keys** and issue a key for each Desktop app.
 3. In GT Edge Desktop, open **Settings → Log**, turn it on, paste the server address and key, choose what to send and press **Test connection**.
 

@@ -35,8 +35,9 @@ test('install.sh check_cpu: stops with a plain message, or continues with --allo
 test('fetch-duckdb-extensions.js never loads the native DuckDB library and --soft never fails the build', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'fetch-duckdb-extensions.js'), 'utf8');
   assert.doesNotMatch(src, /require\('@duckdb\/node-api'\)/);
+  const vendor = path.join(__dirname, '..', 'vendor'); const hadVendor = fs.existsSync(vendor);
   const r = spawnSync(process.execPath, ['scripts/fetch-duckdb-extensions.js', '--soft', 'no_such_platform'], { cwd: path.join(__dirname, '..'), encoding: 'utf8', env: { ...process.env, HTTPS_PROXY: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9' } });
   assert.equal(r.status, 0);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8'), /fetch-duckdb-extensions\.js --soft/);
-  fs.rmSync(path.join(__dirname, '..', 'vendor'), { recursive: true, force: true });
+  if (!hadVendor) fs.rmSync(vendor, { recursive: true, force: true });   // never delete extensions that were fetched before
 });

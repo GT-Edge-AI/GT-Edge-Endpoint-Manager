@@ -45,6 +45,18 @@ sudo CF_API_TOKEN=… CF_ACCOUNT_ID=… OBS_HOSTNAME=obs.example.com OBS_BACKUP_
   OBS_BACKUP_REGION=us-west-004 OBS_BACKUP_KEY_ID=… OBS_BACKUP_APP_KEY=… ./install.sh --mode cloudflare --unattended
 ```
 
+### Validate the installation, super admin login and users (0.6.2)
+
+```bash
+sudo ./install.sh --validate                         # check everything, PASS / FAIL / NOTE per item; safe to rerun any time
+sudo ./install.sh --reset-admin [email]              # new super admin password, shown once on your terminal
+sudo ./install.sh --add-user <email> <admin|auditor|security> [name]
+```
+
+At the end of an install the super admin's address, username and password are shown once on the installer's terminal (scroll up in the output; with no terminal, in a root-only file the installer names). The server keeps only a hash. You are asked to choose a new password at first sign-in. The setup token in `secrets/obs_admin_token` keeps working as a break-glass sign-in.
+
+Once signed in, the super admin adds the people who manage the server under **Settings, Users**: add (a temporary password is shown once), change role, disable and re-enable, reset password. Roles: `admin` (manages the server, users, keys, settings and sees everything), `auditor` (search, verify, export, read conversation text) and `security` (events and access logs, no conversation text). Users can also sign in with single sign-on, see [SSO.md](SSO.md); the role set for their email applies.
+
 ### If the installer says the server is not healthy
 
 Check the server yourself. In IP / LAN mode (HTTPS, self-signed certificate) run `curl -k https://<server IP>:8088/healthz`; behind the Cloudflare Tunnel run `curl http://127.0.0.1:8088/healthz`. A healthy server answers `{"ok":true,"db":"up",...}`. Installers before 0.6.2 probed with the wrong scheme and could report a working server as unhealthy; `git pull` and re-run `sudo ./install.sh` (it keeps your volume, secrets and certificates).
