@@ -1,16 +1,14 @@
 # GT Edge Log Server
 
-**One calm, trustworthy place for your GT Edge logs.**
-
-Many teams need an audit trail but don't have a SIEM, or can't justify what one costs. GT Edge Observability Server is a small, self-hosted server that collects logs, usage events and system information from your GT Edge Desktop apps and keeps them safe, searchable and ready for an auditor. It isn't trying to be a SIEM. It focuses on doing the audit-trail part well.
+Many teams need an audit trail for their AI traffic but don't have a SIEM, or can't justify what one costs. GT Edge Log Server is a small, self-hosted server that collects Logs, usage events and system information from your GT Edge Desktop apps and keeps them safe, searchable and ready for an auditor. It isn't trying to be a SIEM. It focuses on doing the audit-trail part well.
 
 ## What it does
 
-- **Collects from GT Edge Desktop.** Each Desktop app can, if its user turns it on, send its logs, model usage, access events and system details (CPU, GPU, memory, disk, OS, app version, Ollama and llama.cpp status) to your server. Apps push to the server; the server never reaches into your computers.
+- **Collects from GT Edge Desktop.** Each Desktop app can, if its user turns it on, send its Logs, model usage, access events and system details (CPU, GPU, memory, disk, OS, app version, Ollama and llama.cpp status) to your server. Apps push to the server; the server never reaches into your computers.
 - **Keeps a tamper-evident record.** Every entry is linked to the one before it with a SHA-256 hash, and the database only accepts new entries. One click checks the whole history and shows whether anything was changed, inserted or removed.
 - **Keeps what you need for as long as you need it.** Set a retention period in days, or put everything on legal hold. Older records leave a fingerprint behind, so the rest still checks out.
 - **Makes audits easier.** Search and filter by device, time, level or text, then export to CSV or JSON. Every exported record carries its integrity hash, and every export carries a hash of the whole file. A small offline tool lets auditors check an export on their own.
-- **Records who did what.** Issuing or revoking keys, signing in, changing retention, exporting and running integrity checks all land in an admin audit log that is part of the same protected history.
+- **Records who did what.** Issuing or revoking keys, signing in, changing retention, exporting and running integrity checks all land in an admin audit Log that is part of the same protected history.
 
 ## Security, built in
 
@@ -25,8 +23,8 @@ Many teams need an audit trail but don't have a SIEM, or can't justify what one 
 You need a Linux server (Ubuntu 22.04+ or Debian 12+, 2 GB of memory and 10 GB of disk is plenty to start).
 
 ```bash
-git clone https://github.com/GT-Edge-AI/GT-Edge-Observability-Server.git
-cd GT-Edge-Observability-Server
+git clone https://github.com/GT-Edge-AI/GT-Edge-Log-Server.git
+cd GT-Edge-Log-Server
 sudo ./install.sh
 ```
 
@@ -41,7 +39,7 @@ Then:
 
 1. Open the address and sign in.
 2. Go to **API keys** and issue a key for each Desktop app.
-3. In GT Edge Desktop, open **Settings → Observability**, turn it on, paste the server address and key, choose what to send and press **Test connection**.
+3. In GT Edge Desktop, open **Settings → Log**, turn it on, paste the server address and key, choose what to send and press **Test connection**.
 
 ## Documentation
 
@@ -53,7 +51,7 @@ Then:
 
 ## Good to know
 
-- GT Edge Observability Server collects from GT Edge apps. It doesn't pull from other systems, correlate events or raise alerts. If you later adopt a SIEM, the exports make it easy to bring your history along.
+- GT Edge Log Server collects from GT Edge apps. It doesn't pull from other systems, correlate events or raise alerts. If you later adopt a SIEM, the exports make it easy to bring your history along.
 - Desktop apps never send prompts, replies, file contents, keys or passwords, and the server removes such fields if they ever appear.
 - Please keep a copy of your encryption key file somewhere safe and separate from the server. Your records can't be read without it.
 
