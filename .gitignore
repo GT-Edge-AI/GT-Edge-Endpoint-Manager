@@ -9,3 +9,4 @@ data/
 *.key
 *.log
 vendor/duckdb-extensions/
+vendor/dbip/

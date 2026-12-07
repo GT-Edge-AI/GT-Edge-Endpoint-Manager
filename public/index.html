@@ -4,10 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GT Log Server</title>
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/styles.css">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 </head>
 <body>
+<div class="theme-toggle theme-float" id="theme-float"></div>
 <div id="login" class="login hidden">
   <div class="card login-card">
     <h1>GT Log Server</h1>
@@ -43,7 +45,7 @@
 <div id="setup-wizard" class="wizard hidden">
   <div class="wizard-box card">
     <h2>Set up GT Log Server</h2>
-    <p class="muted">A few guided steps. Every step can be changed later under Settings. Nothing here needs code, commands or SQL.</p>
+    <p class="muted">A few guided steps. Every step except the Deployment country can be changed later under Settings. Nothing here needs code, commands or SQL.</p>
     <ol class="steps" id="wiz-steps"></ol>
     <div id="wiz-body"></div>
     <div class="wiz-nav"><button class="btn" id="wiz-back" type="button">Back</button> <button class="btn" id="wiz-skip" type="button">Skip for now</button> <button class="btn primary" id="wiz-next" type="button">Next</button>
@@ -66,6 +68,7 @@
       <button data-tab="backups">Backups</button>
       <button data-tab="settings">Settings</button>
     </nav>
+    <div class="theme-toggle" id="theme-header"></div>
     <div class="who"><span id="who"></span> <button id="logout" class="btn small">Sign out</button></div>
   </header>
   <main>
@@ -131,7 +134,7 @@
     <section id="tab-keys" class="hidden">
       <form id="new-key" class="card filters">
         <input name="name" placeholder="Who or which computer is this key for?" required>
-        <input name="deviceId" placeholder="Device id (optional, binds on first use)">
+        <input name="deviceId" placeholder="Device id (optional)" title="Optional. The key binds to this device on first use.">
         <button class="btn primary" type="submit">Issue API key</button>
       </form>
       <div id="key-shown" class="card notice hidden"></div>
@@ -166,7 +169,8 @@
 
     <section id="tab-settings" class="hidden">
       <nav class="subnav" id="settings-nav">
-        <button data-sub="storage" class="active admin-only">Object storage</button>
+        <button data-sub="deployment" class="active">Deployment country</button>
+        <button data-sub="storage" class="admin-only">Object storage</button>
         <button data-sub="streaming" class="admin-only">Streaming</button>
         <button data-sub="encryption" class="admin-only">Encryption</button>
         <button data-sub="retention">Retention</button>
@@ -175,7 +179,8 @@
         <button data-sub="forwarding">Log forwarding (SIEM)</button>
         <button data-sub="setup" class="admin-only">Setup guide</button>
       </nav>
-      <div class="card sub" id="settings-storage"></div>
+      <div class="card sub" id="settings-deployment"></div>
+      <div class="card sub hidden" id="settings-storage"></div>
       <div class="card sub hidden" id="settings-streaming"></div>
       <div class="card sub hidden" id="settings-encryption"></div>
       <div class="sub hidden" id="settings-retention">

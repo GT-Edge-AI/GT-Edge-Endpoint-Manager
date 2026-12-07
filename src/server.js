@@ -17,6 +17,7 @@ const { createUsers } = require('./users');
 const { createRuntime } = require('./runtime');
 const { createForwarding } = require('./forwarding');
 const { createDesktopConfigs } = require('./desktopconfig');
+const { createDeployment } = require('./deployment');
 
 async function start(env = process.env, { quiet = false, fetchImpl } = {}) {
   const cfg = loadConfig(env);
@@ -35,7 +36,12 @@ async function start(env = process.env, { quiet = false, fetchImpl } = {}) {
   // settings managed in the web console (storage, streaming, single sign-on); environment variables override them
   const runtime = createRuntime({ cfg, db, cipher, store, env, ...(fetchImpl ? { fetchImpl } : {}) });
   await runtime.load();
-  const backups = createBackups({ cfg, db, store, log });
+  const desktopConfigs = createDesktopConfigs({ cfg, db, store, cipher });
+  // 0.6.4: once locked, the server runs only on the host it was locked on (no reset; see docs/DEPLOYMENT_LOCK.md)
+  const deployment = createDeployment({ cfg, db, store, signer: desktopConfigs.signingKey });
+  try { await deployment.verifyHostOrThrow(); } catch (e) { await db.close().catch(() => {}); throw e; }
+  await deployment.flushPending().catch((e) => log('error', 'pending audit: ' + e.message));
+  const backups = createBackups({ cfg, db, store, log, deployment });
   const vault = createVault({ db, cipher, store });
   const lake = createLake({ cfg, db, store, vault, log });
   store.setArchive(lake);
@@ -43,8 +49,7 @@ async function start(env = process.env, { quiet = false, fetchImpl } = {}) {
   const forwarding = createForwarding({ cfg, db, cipher, store, redactor, log });
   store.setForwardGuard(() => forwarding.guardSeq());
   runtime.onChange(async (what) => { if (what === 'storage' || what === 'lake') lake.reset(); if (what === 'sso') auth.reset(); });
-  const desktopConfigs = createDesktopConfigs({ cfg, db, store, cipher });
-  const handler = createApp({ cfg, db, store, auth, backups, lake, vault, users, runtime, cipher, forwarding, desktopConfigs, log });
+  const handler = createApp({ cfg, db, store, auth, backups, lake, vault, users, runtime, cipher, forwarding, desktopConfigs, deployment, log });
   const server = cfg.tlsCert
     ? https.createServer({ cert: fs.readFileSync(cfg.tlsCert), key: fs.readFileSync(cfg.tlsKey), minVersion: 'TLSv1.3' }, handler)
     : http.createServer(handler);
@@ -60,7 +65,7 @@ async function start(env = process.env, { quiet = false, fetchImpl } = {}) {
   forwarding.start();
   if (lake.configured()) log('info', `Streaming records to object storage every ${cfg.lake.flushSeconds}s: ${lake.location}${cfg.lake.encrypt !== false ? ' (encrypted by the server)' : ' (NOT encrypted: OBS_LAKE_ENCRYPTION=false)'}`);
   const stop = async () => { clearInterval(timer); backups.stop(); lake.stop(); forwarding.stop(); await new Promise((r) => server.close(r)); await db.close(); };
-  return { server, port: addr.port, cfg, db, store, backups, lake, vault, users, runtime, auth, forwarding, stop };
+  return { server, port: addr.port, cfg, db, store, deployment, desktopConfigs, backups, lake, vault, users, runtime, auth, forwarding, stop };
 }
 
 if (require.main === module) {

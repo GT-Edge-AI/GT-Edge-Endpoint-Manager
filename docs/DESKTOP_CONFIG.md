@@ -98,9 +98,12 @@ payload.server.port == header.port, payload.server.tlsSha256 == header.tlsSha256
     "accessLogs": true,
     "modelChanges": true
   },
-  "label": "Tom's MacBook"
+  "label": "Tom's MacBook",
+  "deployment": { "locked": true, "country": "US", "countryName": "United States", "mode": "us", "modeLabel": "US Business", "lockedAt": "2026-12-07T19:40:00.000Z", "serverId": "<uuid>" }
 }
 ```
+
+`deployment` (0.6.4) is the country and GT Edge Desktop data mode the server is locked to, forever. The mode ids are those of Desktop `src/lib/regions.js`: us, usmil, ca, latam, eu, mena, africa, india, eastasia, sea, oceania, other, private. When `locked` is true, Desktop should switch to that data mode, or offer to, and approve the server host for it. When `locked` is false, keep the current mode. See [DEPLOYMENT_LOCK.md](DEPLOYMENT_LOCK.md).
 
 systemEventLevel is one of debug | info | warn | error. Unknown payload fields: ignore.
 

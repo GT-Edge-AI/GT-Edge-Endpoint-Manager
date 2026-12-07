@@ -34,7 +34,7 @@
 #   Super admin at install:   OBS_ADMIN_EMAIL (default admin@gt-log.local)
 set -euo pipefail
 
-INSTALLER_VERSION="0.6.3"
+INSTALLER_VERSION="0.6.4"
 INSTALL_DIR=""          # default /opt/gt-log; an existing installation in /opt/gt-obs (before the rename) is kept in place
 STACK_NAME="gt-log"     # host names: compose project, /var/lib/<name>, /etc/<name>, LUKS mapper, tunnel; gt-obs on older installs
 MODE=""
@@ -118,6 +118,15 @@ check_resources() {
   disk_gb=$(df -BG --output=avail "$(dirname "$INSTALL_DIR")" | tail -1 | tr -dc '0-9')
   [[ ${ram_gb:-0} -ge $MIN_RAM_GB ]] && ok "Memory: ${ram_gb} GB" || warn "Memory: ${ram_gb} GB (recommended ${MIN_RAM_GB} GB+)"
   [[ ${disk_gb:-0} -ge $MIN_DISK_GB ]] && ok "Free disk: ${disk_gb} GB" || die "Free disk: ${disk_gb} GB (need ${MIN_DISK_GB} GB+)"
+}
+
+# 0.6.4: the Deployment country lock binds the server to this host by its machine ID (/etc/machine-id, mounted read-only
+# into the app container). Make sure the host has one.
+check_machine_id() {
+  if [[ -s /etc/machine-id ]]; then ok "Host machine ID present (used to bind the server to this host)"; return 0; fi
+  if command -v systemd-machine-id-setup >/dev/null 2>&1; then systemd-machine-id-setup >/dev/null 2>&1 || true; fi
+  if [[ ! -s /etc/machine-id ]] && command -v dbus-uuidgen >/dev/null 2>&1; then dbus-uuidgen > /etc/machine-id 2>/dev/null || true; fi
+  [[ -s /etc/machine-id ]] && ok "Host machine ID created" || die "This host has no /etc/machine-id. Create one with: sudo systemd-machine-id-setup"
 }
 
 # The embedded DuckDB engine (streaming to object storage, archive reads) needs an x86-64 CPU with AVX2. On a CPU that
@@ -606,7 +615,14 @@ validate_install() {
     if grep -Eq $'\tadmin\tactive\tpassword\t' <<<"$out"; then v_pass "A super admin account exists ($(grep -Ec $'\tactive\t' <<<"$out") active user(s) in total)"
     else v_fail "No active super admin with a password" "Run: sudo ./install.sh --reset-admin"; fi
   else v_fail "Could not list users" "$out"; fi
-  # 10 audit chain
+  # 10 deployment country lock and host binding (0.6.4)
+  if out=$(dc exec -T app node src/cli.js deployment 2>&1) && grep -q '"locked"' <<<"$out"; then
+    if grep -q '"locked":true' <<<"$out"; then
+      if grep -q '"matches":true' <<<"$out" && grep -q '"signed":true' <<<"$out"; then v_pass "Deployment country locked: $(echo "$out" | jq -r '"\(.countryName) (\(.modeLabel)), bound to this host, since \(.lockedAt)"' 2>/dev/null || echo yes). It can never be changed."
+      else v_fail "Deployment lock does not match this host or its signature" "The server refuses to run here. A server cannot be moved: install a new one and restore a backup into it."; fi
+    else v_warn "Deployment country is not locked yet. Sign in to the console as the super admin and finish Settings, Deployment country."; fi
+  else v_fail "Could not read the deployment lock" "$out"; fi
+  # 11 audit chain
   if out=$(dc exec -T app node src/cli.js verify 2>&1) && grep -q '"ok": true' <<<"$out"; then v_pass "Audit hash chain verifies ($(echo "$out" | sed -n 's/.*"checked": \([0-9]*\).*/\1/p') records)"; else v_fail "Audit hash chain check failed" "$(echo "$out" | head -3)"; fi
   echo ""
   if [[ $VAL_FAIL -eq 0 ]]; then echo -e "${GREEN}All checks passed${NC} ($VAL_PASS passed, $VAL_WARN note(s)). Run again any time: sudo ./install.sh --validate"; return 0; fi
@@ -785,7 +801,7 @@ main() {
   header
   if [[ -z "$ACTION" && ! $UNATTENDED && -t 0 && -f "$INSTALL_DIR/.env" ]]; then menu; fi
   if [[ -n "$ACTION" ]]; then run_action; exit $?; fi
-  check_root; check_os; check_resources; check_cpu
+  check_root; check_os; check_resources; check_cpu; check_machine_id
   if [[ -z "$MODE" ]]; then
     echo "How should GT Edge Desktop apps reach this server?"
     echo "  1) Cloudflare hostname, like the GT Edge AI OS server (recommended for apps outside your network)"

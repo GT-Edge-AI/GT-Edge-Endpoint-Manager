@@ -230,15 +230,15 @@ const say = (el, text, bad) => { const m = msgEl(el); if (m) { m.textContent = t
 const lockNote = (locked) => (locked ? ' <span class="pill" title="Set by the server administrator in the server configuration; it overrides this field.">set by server</span>' : '');
 async function busy(btn, fn) { const t = btn.textContent; btn.disabled = true; btn.textContent = 'Working…'; try { return await fn(); } finally { btn.disabled = false; btn.textContent = t; } }
 
-let currentSub = 'storage';
+let currentSub = 'deployment';
 $('#settings-nav').addEventListener('click', (e) => { const b = e.target.closest('button[data-sub]'); if (b) settingsTab(b.dataset.sub); });
 async function settingsTab(sub) {
-  if (!sub) sub = me.role === 'admin' ? currentSub : 'retention';
+  if (!sub) sub = me.role === 'admin' ? currentSub : 'deployment';
   currentSub = sub;
   $$('#settings-nav button').forEach((b) => b.classList.toggle('active', b.dataset.sub === sub));
   $$('#tab-settings .sub').forEach((el) => el.classList.toggle('hidden', el.id !== 'settings-' + sub));
   const el = $('#settings-' + sub);
-  const fn = { storage: renderStorage, streaming: renderStreaming, encryption: renderEncryption, retention: renderRetention, users: renderUsers, sso: renderSso, forwarding: renderForwarding, setup: renderSetupGuide }[sub];
+  const fn = { storage: renderStorage, streaming: renderStreaming, encryption: renderEncryption, retention: renderRetention, users: renderUsers, sso: renderSso, forwarding: renderForwarding, setup: renderSetupGuide, deployment: renderDeployment }[sub];
   try { await fn(el); } catch (err) { el.innerHTML = `<p class="bad">${esc(err.message)}</p>`; }
 }
 
@@ -495,9 +495,10 @@ async function systemStatus() {
   const banner = $('#setup-banner');
   if (!st.completed) { banner.classList.remove('hidden'); banner.innerHTML = 'Setup is not finished. <button class="btn primary small" id="resume-setup">Continue setup</button>'; $('#resume-setup').onclick = () => { sessionStorage.removeItem('gtobs-setup-later'); openWizard(); }; } else banner.classList.add('hidden');
   let lake = null; try { lake = await api('GET', '/api/lake'); } catch (_) {}
-  const rows = [['Object storage', s.storage, 'connected', 'not set up', 'storage'], ['Streaming', s.streaming && !(lake && lake.lastError), lake && lake.lastError ? 'failing' : 'on', s.streaming ? 'failing' : 'off', 'streaming'],
+  let dep = null; try { dep = await api('GET', '/api/deployment?lists=0'); } catch (_) {}
+  const rows = [['Deployment country', !!(dep && dep.locked), dep && dep.locked ? `${dep.countryName}, ${dep.modeLabel}` : '', 'not locked yet', 'deployment'], ['Object storage', s.storage, 'connected', 'not set up', 'storage'], ['Streaming', s.streaming && !(lake && lake.lastError), lake && lake.lastError ? 'failing' : 'on', s.streaming ? 'failing' : 'off', 'streaming'],
     ['Encryption', s.encryption, 'on', 'off', 'encryption'], ['Backups', s.backups, 'scheduled', 'off', null], ['Single sign-on', s.sso, 'on', 'off', 'sso'], ['Desktop apps', s.apiKeys, 'API key issued', 'no API key yet', null]];
-  $('#status').innerHTML = '<div class="kv">' + rows.map(([l, ok, y, n, sub]) => `<span class="muted">${esc(l)}</span><span>${pill(ok, y, n)} ${sub ? `<a href="#" data-goto="${sub}" class="small">change</a>` : ''}</span>`).join('') + '</div>';
+  $('#status').innerHTML = '<div class="kv">' + rows.map(([l, ok, y, n, sub]) => `<span class="muted">${esc(l)}</span><span>${pill(ok, y, n)} ${sub && !(sub === 'deployment' && ok) ? `<a href="#" data-goto="${sub}" class="small">${sub === 'deployment' ? 'set' : 'change'}</a>` : ''}</span>`).join('') + '</div>';
   $$('#status [data-goto]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); currentSub = a.dataset.goto; show('settings'); }));
 }
 
@@ -518,7 +519,7 @@ async function renderDesktopConnect(el, { inWizard = false } = {}) {
       <label class="field">Who or which computer is it for<input name="label" required placeholder="Tom's MacBook"></label>
       <label class="field">Passphrase (leave empty to generate a strong one)<input name="passphrase" type="password" autocomplete="new-password" minlength="12" placeholder="at least 12 characters"></label>
       <label class="field">Valid for<select name="days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></label>
-      <label class="field">What to send<span class="row"><label class="row"><input type="checkbox" name="conversations" checked> conversations</label> <label class="row"><input type="checkbox" name="systemEvents" checked> system events</label> <label class="row"><input type="checkbox" name="accessLogs" checked> access logs</label> <label class="row"><input type="checkbox" name="modelChanges" checked> model changes</label></span></label>
+      <div class="field" role="group" aria-label="What to send">What to send<span class="checks"><label class="check"><input type="checkbox" name="conversations" checked> conversations</label><label class="check"><input type="checkbox" name="systemEvents" checked> system events</label><label class="check"><input type="checkbox" name="accessLogs" checked> access logs</label><label class="check"><input type="checkbox" name="modelChanges" checked> model changes</label></span></div>
     </form>
     <p><button class="btn primary" type="button" data-act="mkcfg">Create Desktop config</button> <span class="msg muted"></span></p>
     <div class="notice-box hidden" data-cfg-shown></div>
@@ -550,12 +551,89 @@ async function renderDesktopConnect(el, { inWizard = false } = {}) {
   el.querySelector('[data-form=key]').addEventListener('submit', async (e) => { e.preventDefault(); try { const k = await api('POST', '/api/keys', { name: e.target.name.value }); el.querySelector('[data-key]').innerHTML = `<p>API key (shown once):</p><code class="big">${esc(k.key)}</code>`; } catch (err) { el.querySelector('[data-key]').innerHTML = `<p class="bad">${esc(err.message)}</p>`; } });
 }
 
+// ---- Deployment country (0.6.4): where the server is located, and the country and data mode it is locked to, forever ----
+async function renderDeployment(el, { inWizard } = {}) {
+  const d = await api('GET', '/api/deployment');
+  const modeOf = (id) => d.modes.find((m) => m.id === id) || { label: id, dataLabel: '' };
+  if (d.locked) {
+    el.innerHTML = `<h3>Deployment country</h3>
+      <div class="kv">
+        <span class="muted">Locked to</span><span><b>${esc(d.countryName)}</b> <span class="pill ok">${esc(d.modeLabel)}</span></span>
+        <span class="muted">Data mode</span><span>${esc(modeOf(d.mode).dataLabel)}</span>
+        <span class="muted">Host</span><span>${d.host && d.host.matches && d.host.signed ? '<span class="pill ok">Bound to this host</span>' : '<span class="pill bad">Does not match this host</span>'} <span class="muted small">host ID from ${esc(d.hostIdSource || '')}</span></span>
+        <span class="muted">Locked</span><span>${esc(when(d.lockedAt))} by ${esc(d.lockedBy || '')}</span>
+        <span class="muted">Server ID</span><span><code>${esc(d.serverId || '')}</code></span>
+      </div>
+      <p class="muted">This setting is permanent. It cannot be changed in the console, the API or the database, and there is no reset. To run in another country, install a new GT Log Server with a fresh database.</p>
+      <p class="muted small">Backups from this server carry a signed watermark and restore only into a server locked to ${esc(d.countryName)}. GT Edge Desktop config files carry this country and data mode.</p>`;
+    return;
+  }
+  if (me.role !== 'admin') { el.innerHTML = '<h3>Deployment country</h3><p class="muted">Not set yet. An admin sets the country where this server is deployed.</p>'; return; }
+  const sg = d.suggestion || {};
+  let chosen = sg.country && d.countries.some((c) => c.code === sg.country) ? sg.country : '';
+  const opts = (sel) => '<option value="">Choose a country…</option>' + d.countries.map((c) => `<option value="${c.code}" ${c.code === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const sgText = sg.country
+    ? `Suggested from the server's public IP address <code>${esc(sg.ip || '')}</code>: <b>${esc(sg.countryName || sg.country)}</b> <span class="muted small">(${esc(sg.countrySource || '')}; address from ${esc(sg.ipSource || '')})</span>`
+    : `<span class="muted">${esc(sg.note || 'No suggestion. Please pick the country.')}</span>`;
+  el.innerHTML = `<h3>Deployment country</h3>
+    <p class="muted">Tell GT Log Server where it is deployed. It is then locked to that country and its GT Edge Desktop data mode, and bound to this host. Desktop config files and backups carry the lock.</p>
+    <div class="dep-step" data-step="1">
+      <h4>1. Server is located in</h4>
+      <p>${sgText}</p>
+      <div class="filters"><select name="country" aria-label="Server is located in">${opts(chosen)}</select>
+        <button class="btn" type="button" data-act="lookup">Look up again</button>
+        <button class="btn primary" type="button" data-act="confirm-loc">Confirm location</button></div>
+      <p class="muted small">${esc(sg.credit || '')}${sg.online ? '. The public address was found with one request to Cloudflare (1.1.1.1); turn this off with OBS_GEOIP_ONLINE=off.' : ''}</p>
+    </div>
+    <div class="dep-step hidden" data-step="2">
+      <h4>2. Lock to</h4>
+      <div class="kv"><span class="muted">Country</span><span><b data-k="cname"></b> <a href="#" data-act="change-loc" class="small">change</a></span>
+        <span class="muted">Data mode</span><span><select name="mode" aria-label="Data mode"></select></span>
+        <span class="muted"></span><span class="muted small" data-k="mdesc"></span></div>
+      <div class="notice-box"><b>This can never be changed.</b> Once locked, the country and data mode are fixed and the server is bound to this host. There is no reset, not even for the super admin, and the database refuses any change. Moving to another country or host means installing a new server with a fresh database.</div>
+      <button class="btn primary" type="button" data-act="lock">Lock permanently…</button>
+    </div>
+    <dialog class="dep-dialog" aria-labelledby="dep-dlg-title">
+      <form method="dialog">
+        <h3 id="dep-dlg-title">Lock this server forever?</h3>
+        <p>GT Log Server will be locked to <b data-k="dname"></b> (<span data-k="dmode"></span>) and bound to this host. This can never be undone.</p>
+        <label class="field"><span>Type <b data-k="dname2"></b> to confirm</span><input name="confirm" autocomplete="off" spellcheck="false"></label>
+        <p class="err" data-k="derr"></p>
+        <div class="row-end"><button class="btn" value="cancel" type="submit">Cancel</button> <button class="btn primary danger-fill" type="button" data-act="lock-final" disabled>Lock forever</button></div>
+      </form>
+    </dialog>
+    <p class="msg muted"></p>`;
+  const sel = el.querySelector('[name=country]'); const s1 = el.querySelector('[data-step="1"]'); const s2 = el.querySelector('[data-step="2"]');
+  const msel = el.querySelector('[name=mode]'); const dlg = el.querySelector('dialog'); const inp = dlg.querySelector('[name=confirm]'); const fin = dlg.querySelector('[data-act=lock-final]');
+  const cur = () => d.countries.find((c) => c.code === sel.value);
+  const showMode = () => { el.querySelector('[data-k=mdesc]').textContent = modeOf(msel.value).dataLabel; };
+  el.querySelector('[data-act=lookup]').addEventListener('click', (e) => busy(e.target, async () => { try { await api('POST', '/api/deployment/suggest'); await renderDeployment(el, { inWizard }); } catch (err) { say(el, err.message, true); } }));
+  el.querySelector('[data-act=confirm-loc]').addEventListener('click', () => {
+    const c = cur(); if (!c) return say(el, 'Choose the country where this server is located.', true);
+    say(el, ''); el.querySelector('[data-k=cname]').textContent = c.name;
+    msel.innerHTML = c.allowed.map((id) => `<option value="${id}" ${id === c.mode ? 'selected' : ''}>${esc(modeOf(id).label)}${id === c.mode ? ' (matches ' + esc(c.name) + ')' : ''}</option>`).join('');
+    showMode(); s1.classList.add('hidden'); s2.classList.remove('hidden');
+  });
+  msel.addEventListener('change', showMode);
+  el.querySelector('[data-act=change-loc]').addEventListener('click', (e) => { e.preventDefault(); s2.classList.add('hidden'); s1.classList.remove('hidden'); });
+  el.querySelector('[data-act=lock]').addEventListener('click', () => {
+    const c = cur(); for (const k of ['dname', 'dname2']) dlg.querySelector(`[data-k=${k}]`).textContent = c.name;
+    dlg.querySelector('[data-k=dmode]').textContent = modeOf(msel.value).label; dlg.querySelector('[data-k=derr]').textContent = ''; inp.value = ''; fin.disabled = true; dlg.showModal(); inp.focus();
+  });
+  inp.addEventListener('input', () => { fin.disabled = inp.value.trim().toLowerCase() !== (cur() || {}).name.toLowerCase(); });
+  fin.addEventListener('click', () => busy(fin, async () => {
+    try { await api('POST', '/api/deployment/lock', { country: sel.value, mode: msel.value, confirm: inp.value }); dlg.close(); await renderDeployment(el, { inWizard }); }
+    catch (err) { dlg.querySelector('[data-k=derr]').textContent = err.message; }
+  }));
+}
+
 // ---- first-run setup wizard ----
 const WIZ = [
-  { id: 'welcome', title: 'Welcome', render: async (el) => { const st = await api('GET', '/api/setup'); el.innerHTML = `<h3>Welcome${me && me.name ? ', ' + esc(me.name) : ''}</h3><p>Two steps get you going, and each takes a minute:</p>
-      <ol><li><b>People</b>: add the colleagues who will manage or review this server.</li><li><b>Connect Desktop</b>: create a config file that sets up a GT Edge Desktop app in one click.</li></ol>
+  { id: 'welcome', title: 'Welcome', render: async (el) => { const st = await api('GET', '/api/setup'); el.innerHTML = `<h3>Welcome${me && me.name ? ', ' + esc(me.name) : ''}</h3><p>Three steps get you going:</p>
+      <ol><li><b>Deployment country</b>: confirm where this server is located and lock it to that country. This is permanent.</li><li><b>People</b>: add the colleagues who will manage or review this server.</li><li><b>Connect Desktop</b>: create a config file that sets up a GT Edge Desktop app in one click.</li></ol>
       <p class="muted">The other steps (storage, streaming, encryption, backups, Google or other single sign-on) are optional and can be done later under Settings. Press Next, or Finish setup at any time.</p>
       <div class="kv"><span class="muted">Server master key</span><span>${st.masterKey ? pill(true, 'Ready (' + st.masterKey + ')', '') : pill(false, '', 'Missing: re-run the installer')}</span><span class="muted">Version</span><span>${esc(serverVersion || '')}</span></div>`; } },
+  { id: 'deployment', title: 'Deployment country', render: (el) => renderDeployment(el, { inWizard: true }) },
   { id: 'people', title: 'People', render: async (el) => { const st = await api('GET', '/api/setup'); const viaToken = me && me.method !== 'password' && me.method !== 'oidc';
       el.innerHTML = viaToken && !st.steps.account
         ? `<h3>Your admin account</h3><p class="muted">You signed in with the setup token. Create your own admin account first so that sign-ins are personal and audited by name (or run <code>sudo ./install.sh --reset-admin</code> on the server).</p><div id="wiz-users"></div>`
@@ -576,7 +654,7 @@ const WIZ = [
       el.querySelector('[data-act=run]').addEventListener('click', (e) => busy(e.target, async () => { try { const r = await api('POST', '/api/backups/run'); say(el, `Backup done (${bytes(r.size)}).`); } catch (err) { say(el, err.message, true); } })); } },
   { id: 'sso', title: 'Single sign-on (optional)', render: (el) => renderSso(el) },
   { id: 'finish', title: 'Finish', render: async (el) => { const st = await api('GET', '/api/setup'); const s = st.steps;
-      el.innerHTML = `<h3>Review</h3><div class="kv">${[['Admin account', s.account], ['Desktop connected', s.apiKeys], ['Object storage', s.storage], ['Streaming', s.streaming], ['Encryption', s.encryption], ['Backups', s.backups], ['Single sign-on (optional)', s.sso]].map(([l, ok]) => `<span class="muted">${l}</span><span>${pill(ok, 'done', 'not yet')}</span>`).join('')}</div>
+      el.innerHTML = `<h3>Review</h3><div class="kv">${[['Deployment country locked', s.deployment], ['Admin account', s.account], ['Desktop connected', s.apiKeys], ['Object storage', s.storage], ['Streaming', s.streaming], ['Encryption', s.encryption], ['Backups', s.backups], ['Single sign-on (optional)', s.sso]].map(([l, ok]) => `<span class="muted">${l}</span><span>${pill(ok, 'done', 'not yet')}</span>`).join('')}</div>
       <p class="muted">You can finish now and complete the rest later under Settings.</p>`; } },
 ];
 let wizStep = 0; let serverVersion = '';

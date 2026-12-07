@@ -60,7 +60,10 @@ function createDesktopConfigs({ cfg, db, store, cipher }) {
       v = { pub: b64u(raw), priv: cipher.encrypt(privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64')), created: new Date().toISOString() };
       await db.run("INSERT INTO settings (key, value) VALUES ('config_signing', $1::jsonb) ON CONFLICT (key) DO NOTHING", [JSON.stringify(v)]);
       v = (await db.get("SELECT value FROM settings WHERE key = 'config_signing'")).value;   // another process may have won the race
-      await store.audit('desktop_config.signing_key', { subject: 'server', method: 'system', role: 'admin' }, { keyId: sha256(Buffer.from(v.pub, 'base64url')) }, 'Created the Desktop config signing key');
+      const sysA = { subject: 'server', method: 'system', role: 'admin' }; const det = { keyId: sha256(Buffer.from(v.pub, 'base64url')) };
+      // 0.6.4: a fresh database waiting for a restore must stay empty, so the event is parked and written after the restore
+      if ((await db.get('SELECT count(*)::int AS n FROM records')).n === 0 && await db.get("SELECT to_regclass('pending_audit') AS t").then((r) => r && r.t)) await db.run('INSERT INTO pending_audit (kind, actor, detail, message) VALUES ($1, $2::jsonb, $3::jsonb, $4)', ['desktop_config.signing_key', JSON.stringify(sysA), JSON.stringify(det), 'Created the server signing key']);
+      else await store.audit('desktop_config.signing_key', sysA, det, 'Created the server signing key');
     }
     const raw = Buffer.from(v.pub, 'base64url');
     signer = { raw, keyId: sha256(raw), privateKey: crypto.createPrivateKey({ key: Buffer.from(cipher.decrypt(v.priv), 'base64'), format: 'der', type: 'pkcs8' }) };
@@ -76,6 +79,12 @@ function createDesktopConfigs({ cfg, db, store, cipher }) {
   }
   const genPassphrase = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; const b = crypto.randomBytes(24); let s = ''; for (let i = 0; i < 24; i++) s += a[b[i] % a.length]; return s.match(/.{4}/g).join('-'); };
 
+  // 0.6.4: the country and data mode this server is locked to, so Desktop can switch to the same data mode
+  async function deploymentInfo() {
+    let r = null; try { r = await db.get('SELECT country, country_name, mode, locked_at, server_id FROM deployment_lock WHERE id = 1'); } catch (_) {}
+    if (!r) return { locked: false };
+    return { locked: true, country: r.country, countryName: r.country_name, mode: r.mode, modeLabel: (require('./regions').BY_ID[r.mode] || {}).label, lockedAt: new Date(r.locked_at).toISOString(), serverId: r.server_id };
+  }
   async function create({ label, passphrase, hours, days, telemetry } = {}, actor) {
     label = String(label || '').trim().slice(0, 120); if (!label) throw httpErr(400, 'enter who or which computer this config is for');
     let generated = false; if (!passphrase) { passphrase = genPassphrase(); generated = true; }
@@ -95,7 +104,7 @@ function createDesktopConfigs({ cfg, db, store, cipher }) {
     const payload = { type: 'gt-log-desktop-config', v: 1, signerKeyId: s.keyId,
       server: { url: cfg.publicUrl, ingestUrl: cfg.publicUrl + '/v1/ingest', host, port, tlsSha256: tls ? tls.sha256 : null, tlsSubject: tls ? tls.subject : null, tlsExpires: tls ? tls.expires : null },
       pin: { usBusinessApprovedHost: host, reason: 'GT Log Server telemetry (config file)' },
-      enrollment: { url: cfg.publicUrl + '/v1/enroll', token, expires: expires.toISOString() }, telemetry: tele, label };
+      enrollment: { url: cfg.publicUrl + '/v1/enroll', token, expires: expires.toISOString() }, telemetry: tele, label, deployment: await deploymentInfo() };
     const key = await scryptKey(passphrase, salt);
     const c = crypto.createCipheriv('aes-256-gcm', key, iv); c.setAAD(Buffer.from(aad, 'utf8'));
     const ct = Buffer.concat([c.update(Buffer.from(JSON.stringify(payload), 'utf8')), c.final(), c.getAuthTag()]);
@@ -133,6 +142,6 @@ function createDesktopConfigs({ cfg, db, store, cipher }) {
     await store.audit('desktop_config.enroll', actor, { id: row.id, label: row.label, keyId: k.id, deviceId: dev.id || null, hostname: dev.hostname || null, app: dev.app || null }, `Desktop "${row.label}" enrolled with its config file and received API key ${k.prefix}…`);
     return { ok: true, apiKey: k.key, keyName: k.name, ingestUrl: cfg.publicUrl + '/v1/ingest', serverTime: new Date().toISOString() };
   }
-  return { create, list, revoke, enroll, signingKeyId, tlsInfo: () => tlsInfo(cfg) };
+  return { create, list, revoke, enroll, signingKey, signingKeyId, tlsInfo: () => tlsInfo(cfg) };
 }
 module.exports = { createDesktopConfigs, openConfig, tlsInfo, groupFp, DEFAULT_TELEMETRY };

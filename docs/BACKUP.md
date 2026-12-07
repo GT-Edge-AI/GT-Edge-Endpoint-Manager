@@ -96,6 +96,8 @@ gt-log restore /path/to/downloaded.gtobk              # or a local file
 ```
 
    With Docker: `docker compose run --rm app node src/cli.js restore <object or file>`.
+
+   From 0.6.4, a backup from a locked server carries a signed country watermark. It restores only into a server locked to the same country. On the fresh install, add `--lock-country <code> --confirm "<country name>"`. This locks the new server **permanently** to that country and binds it to its own host. See [DEPLOYMENT_LOCK.md](DEPLOYMENT_LOCK.md).
 5. The command checks authentication of the file, a checksum for each table, and then the full hash chain, and prints `Audit chain verification after restore: PASSED (n records)`. The restore itself is recorded in the audit log (`backup.restore`).
 6. Start the server. API key records (hashes) are part of the backup, so Desktop applications continue with their existing keys.
 

@@ -171,9 +171,10 @@ function createRuntime({ cfg, db, cipher, store, env = {}, fetchImpl = fetch }) 
     const keys = await db.get('SELECT count(*)::int AS n FROM api_keys WHERE revoked_at IS NULL');
     const records = await db.get('SELECT count(*)::int AS n FROM records WHERE type <> \'admin\'');
     const backup = await getKey('backup');
+    let dep = null; try { dep = await db.get('SELECT country FROM deployment_lock WHERE id = 1'); } catch (_) {}
     return { completed: !!s.completed, completedAt: s.completedAt || null, masterKey: cipher.enabled ? cipher.activeKid : null,
       steps: { account: users.admins > 0, storage: !!(cfg.backup.bucket && cfg.backup.accessKeyId && cfg.backup.secretAccessKey), streaming: !!cfg.lake.enabled, encryption: cfg.lake.encrypt !== false && cipher.enabled,
-        backups: !!backup.enabled, sso: !!(cfg.oidc.issuer && cfg.oidc.clientId), apiKeys: keys.n > 0 },
+        backups: !!backup.enabled, sso: !!(cfg.oidc.issuer && cfg.oidc.clientId), apiKeys: keys.n > 0, deployment: !!dep },
       emptyDatabase: records.n === 0 };
   }
   async function completeSetup(actor) {

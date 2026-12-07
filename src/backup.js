@@ -87,6 +87,8 @@ const TABLES = [
   { t: 'iceberg_namespace_properties', sql: 'SELECT * FROM iceberg_namespace_properties', optional: true },
   { t: 'lake_state', sql: 'SELECT * FROM lake_state', optional: true },
   { t: 'lake_files', sql: 'SELECT * FROM lake_files ORDER BY min_seq', optional: true },
+  // 0.6.4: the write-once deployment country lock travels with the backup
+  { t: 'deployment_lock', sql: 'SELECT * FROM deployment_lock', optional: true },
 ];
 async function* dumpLines(db, manifestExtra) {
   const c = await db.pool.connect(); const hashes = {}; const counts = {};
@@ -116,7 +118,7 @@ function s3For(cfg) {
   return createS3({ endpoint: b.endpoint, region: b.region, bucket: b.bucket, prefix: b.prefix, accessKeyId: b.accessKeyId, secretAccessKey: b.secretAccessKey, pathStyle: b.pathStyle });
 }
 
-function createBackups({ cfg, db, store, log = () => {}, s3Factory = s3For }) {
+function createBackups({ cfg, db, store, log = () => {}, s3Factory = s3For, deployment = null }) {
   const scrub = scrubWith(cfg);
   const DEFAULTS = { enabled: cfg.backup.enabled, schedule: cfg.backup.schedule, retentionDays: cfg.backup.retentionDays, minKeep: cfg.backup.minKeep };
   let running = false; let timer = null; let lastTick = '';
@@ -150,7 +152,9 @@ function createBackups({ cfg, db, store, log = () => {}, s3Factory = s3For }) {
       const ver = await store.verify().catch((e) => ({ ok: false, error: e.message }));
       tmp = path.join(cfg.backup.tmpDir || os.tmpdir(), `gtobk-${process.pid}-${Date.now()}.tmp`);
       const name = `gt-edge-audit-backup-${stamp()}.gtobk`;
-      await pipeline(Readable.from(dumpLines(db, { trigger, chainVerified: !!ver.ok, chainVerifyError: ver.ok ? undefined : ver.error, chainVerifiedRecords: ver.checked, server: cfg.publicUrl })), zlib.createGzip(), encryptStream(key), fs.createWriteStream(tmp, { mode: 0o600 }));
+      // 0.6.4: signed country / host watermark inside the encrypted payload (null until the server is locked)
+      const watermark = deployment ? await deployment.watermark(name) : null;
+      await pipeline(Readable.from(dumpLines(db, { trigger, watermark, chainVerified: !!ver.ok, chainVerifyError: ver.ok ? undefined : ver.error, chainVerifiedRecords: ver.checked, server: cfg.publicUrl })), zlib.createGzip(), encryptStream(key), fs.createWriteStream(tmp, { mode: 0o600 }));
       const size = fs.statSync(tmp).size;
       const sha = await new Promise((res, rej) => { const h = crypto.createHash('sha256'); fs.createReadStream(tmp).on('data', (d) => h.update(d)).on('end', () => res(h.digest('hex'))).on('error', rej); });
       const meta = { 'x-amz-meta-sha256': sha, 'x-amz-meta-product': 'gt-edge-audit' };
@@ -158,7 +162,7 @@ function createBackups({ cfg, db, store, log = () => {}, s3Factory = s3For }) {
       if (size <= PART) await s3.put(name, fs.readFileSync(tmp), meta);
       else await s3.putMultipart(name, (async function* () { const fd = fs.openSync(tmp, 'r'); try { let pos = 0; for (;;) { const b = Buffer.alloc(PART); const n = fs.readSync(fd, b, 0, PART, pos); if (!n) break; pos += n; yield b.subarray(0, n); } } finally { fs.closeSync(fd); } })(), meta);
       const head = await db.get('SELECT seq, hash FROM chain_head WHERE id = 1');
-      const detail = { object: s3.fullKey(name), bucket: cfg.backup.bucket, size, sha256: sha, encryptionKeyId: key.kid, trigger, durationMs: Date.now() - started, chainHeadAtBackup: undefined, chainVerified: !!ver.ok };
+      const detail = { object: s3.fullKey(name), bucket: cfg.backup.bucket, size, sha256: sha, encryptionKeyId: key.kid, trigger, durationMs: Date.now() - started, chainHeadAtBackup: undefined, chainVerified: !!ver.ok, watermark: watermark ? { country: watermark.country, mode: watermark.mode, serverId: watermark.serverId, hostId: watermark.hostId } : null };
       await store.audit('backup.run', actor, detail, `Backup completed: ${name} (${size} bytes)${ver.ok ? '' : ' - WARNING: audit chain verification failed at the time of backup'}`);
       await rotate(actor, s3);
       await db.run("INSERT INTO settings (key, value) VALUES ('backup_state', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ lastRunAt: new Date().toISOString(), ok: true, object: name, size })]);
@@ -225,9 +229,25 @@ function createBackups({ cfg, db, store, log = () => {}, s3Factory = s3For }) {
 
 // ---------- restore (command line) ----------
 // Reads a .gtobk file (path or Buffer), checks authentication, per-table hashes and the hash chain, and loads it into an EMPTY database.
-async function restore({ db, store, cfg, source, actor = { subject: 'cli-restore', method: 'cli', role: 'admin' } }) {
+// 0.6.4: a watermarked backup restores only into a server locked to the same country (deployment.restoreCheck); every
+// attempt, refused or not, is audited.
+async function restore(o) {
+  const actor = o.actor || { subject: 'cli-restore', method: 'cli', role: 'admin' };
+  let deployment = o.deployment;
+  if (!deployment) { const { createDeployment } = require('./deployment'); const { createDesktopConfigs } = require('./desktopconfig'); deployment = createDeployment({ cfg: o.cfg, db: o.db, store: o.store, signer: createDesktopConfigs({ cfg: o.cfg, db: o.db, store: o.store, cipher: o.store.cipher }).signingKey }); }
+  let r;
+  try { r = await restoreInner({ ...o, actor, deployment }); } catch (e) {
+    // the attempt is audited; while the database is still empty it is parked so that a corrected restore can follow
+    await deployment.auditOrPark('backup.restore_refused', actor, { error: String(e.message).slice(0, 400), watermark: e.watermark || null }, `Restore refused: ${String(e.message).slice(0, 200)}`, true).catch(() => {});
+    throw e;
+  }
+  await deployment.flushPending().catch(() => {});
+  return r;
+}
+async function restoreInner({ db, store, cfg, source, actor, deployment, lockAs = null }) {
   const existing = await db.get('SELECT count(*)::int AS n FROM records');
   if (existing.n) throw new Error('The target database already contains audit records. Restore only into a new, empty database.');
+  let policy = null;
   const keys = keyring(cfg);
   const src = Buffer.isBuffer(source) ? Readable.from([source]) : fs.createReadStream(source);
   const gunzip = zlib.createGunzip();
@@ -242,6 +262,7 @@ async function restore({ db, store, cfg, source, actor = { subject: 'cli-restore
     for (const r of rows) {
       const k = Object.keys(r).filter((x) => known.includes(x)); const vals = k.map((x) => (t === 'settings' && x === 'value') || (r[x] !== null && typeof r[x] === 'object') ? JSON.stringify(r[x]) : r[x]);
       if (t === 'api_keys') { const i = k.indexOf('rotated_from'); if (i >= 0) vals[i] = null; }   // set after all keys exist
+      if (t === 'deployment_lock') continue;   // 0.6.4: the target keeps its own lock (same country, checked below) and its own host binding
       await c.query(`INSERT INTO ${t} (${k.map((x) => '"' + x + '"').join(',')}) VALUES (${k.map((_, i) => '$' + (i + 1)).join(',')}) ${t === 'chain_head' ? 'ON CONFLICT (id) DO UPDATE SET seq = EXCLUDED.seq, hash = EXCLUDED.hash' : t === 'schema_migrations' || t === 'settings' || t === 'users' || t === 'storage_keys' || t === 'iceberg_tables' || t === 'iceberg_namespace_properties' ? 'ON CONFLICT DO NOTHING' : t === 'lake_state' ? 'ON CONFLICT (id) DO UPDATE SET ' + k.filter((x) => x !== 'id').map((x) => `"${x}" = EXCLUDED."${x}"`).join(', ') : ''}`, vals);
     }
   };
@@ -250,7 +271,12 @@ async function restore({ db, store, cfg, source, actor = { subject: 'cli-restore
     const flush = async () => { await insert('records', batch.records); batch.records = []; };
     const handle = async (line) => {
       if (!line) return; const o = JSON.parse(line);
-      if (o.manifest) { manifest = o.manifest; return; }
+      if (o.manifest) {
+        manifest = o.manifest; policy = await deployment.restoreCheck(manifest, lockAs, actor);
+        if (!policy.ok) { const e = new Error('Restore refused: ' + policy.reason); const w = manifest.watermark; e.watermark = w ? { country: w.country, serverId: w.serverId, hostId: w.hostId } : null; throw e; }
+        return;
+      }
+      if (!manifest) throw new Error('backup is incomplete (no manifest)');
       if (o.end) { end = o; return; }
       const withNl = line + '\n'; (hashes[o.t] = hashes[o.t] || crypto.createHash('sha256')).update(withNl); counts[o.t] = (counts[o.t] || 0) + 1;
       if (o.t === 'records') { batch.records.push(o.r); if (batch.records.length >= 500) await flush(); }
@@ -265,8 +291,8 @@ async function restore({ db, store, cfg, source, actor = { subject: 'cli-restore
     await c.query('COMMIT');
   } catch (e) { try { await c.query('ROLLBACK'); } catch (_) {} throw e; } finally { c.release(); }
   const ver = await store.verify();
-  await store.audit('backup.restore', actor, { fromBackupCreatedAt: manifest.createdAt, records: counts.records || 0, chainVerified: ver.ok, chainHeadInBackup: manifest.chainHead }, `Restored ${counts.records || 0} records from a backup created ${manifest.createdAt}${ver.ok ? '' : ' - WARNING: chain verification FAILED'}`);
-  return { manifest, counts, verify: ver };
+  await store.audit('backup.restore', actor, { fromBackupCreatedAt: manifest.createdAt, records: counts.records || 0, chainVerified: ver.ok, chainHeadInBackup: manifest.chainHead, watermark: manifest.watermark ? { country: manifest.watermark.country, serverId: manifest.watermark.serverId, hostId: manifest.watermark.hostId, sameHost: !!(policy && policy.sameHost) } : null }, `Restored ${counts.records || 0} records from a backup created ${manifest.createdAt}${ver.ok ? '' : ' - WARNING: chain verification FAILED'}`);
+  return { manifest, counts, verify: ver, policy };
 }
 
 module.exports = { createBackups, restore, encryptStream, decryptChunks, keyring, TABLES };

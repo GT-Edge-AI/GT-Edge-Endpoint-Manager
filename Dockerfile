@@ -11,6 +11,8 @@ COPY scripts ./scripts
 # The DuckDB extensions (httpfs, iceberg, avro) are fetched once at build time for this image's platform and loaded
 # from disk; the running server never downloads code.
 # --soft: a failed download must not fail the whole build (0.6.1); the script does not load the native DuckDB library.
+# 0.6.4: the DB-IP Lite country database (CC BY 4.0, db-ip.com) for the offline Deployment country suggestion.
+RUN node scripts/fetch-dbip.js --soft
 RUN node scripts/fetch-duckdb-extensions.js --soft && mkdir -p vendor/duckdb-extensions && chmod -R a-w vendor
 COPY migrations ./migrations
 COPY public ./public

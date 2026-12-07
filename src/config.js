@@ -69,6 +69,10 @@ function loadConfig(rawEnv = process.env) {
     acceptMetrics: bool(env.OBS_ACCEPT_METRICS, true),
     acceptApiCalls: bool(env.OBS_ACCEPT_API_CALLS, true),
     acceptLogs: bool(env.OBS_ACCEPT_LOGS, true),
+    // 0.6.4: Deployment country suggestion and host binding
+    serverPublicIp: env.OBS_SERVER_PUBLIC_IP || '',
+    geoipOnline: bool(env.OBS_GEOIP_ONLINE, true),
+    hostIdFiles: (env.OBS_HOST_ID_FILES || '/host/product_uuid,/host/machine-id,/sys/class/dmi/id/product_uuid,/etc/machine-id').split(',').map((x) => x.trim()).filter(Boolean),
     // Forwarding to SIEM / log-collection tools (configured in the web console). OBS_FORWARDING=false switches the feature off
     // for the whole server (no destination can be turned on); default on, with every destination off until an admin enables it.
     forwarding: bool(env.OBS_FORWARDING, true),

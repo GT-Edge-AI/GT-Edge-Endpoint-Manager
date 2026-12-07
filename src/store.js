@@ -560,7 +560,7 @@ function createStore(db, cipher, cfg, redactor) {
     return { ok: true, ...res, cutoff };
   }
 
-  return { setArchive, setForwardGuard, dec, retentionCutoff, conversations, conversation, models, canSeeContent, ingest, findKey, createKey, listKeys, revokeKey, renameKey, rotateKey, search, devices, device, metricSeries, overview, verify, exportRecords, getSettings, putSettings, purge, audit, append };
+  return { cipher, setArchive, setForwardGuard, dec, retentionCutoff, conversations, conversation, models, canSeeContent, ingest, findKey, createKey, listKeys, revokeKey, renameKey, rotateKey, search, devices, device, metricSeries, overview, verify, exportRecords, getSettings, putSettings, purge, audit, append };
 }
 
 function httpErr(status, message) { const e = new Error(message); e.status = status; return e; }

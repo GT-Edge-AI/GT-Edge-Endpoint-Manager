@@ -71,8 +71,11 @@ services:
       OBS_BACKUP_S3_SECRET_ACCESS_KEY_FILE: /run/secrets/backup_s3_secret_access_key
       OBS_HOST: 0.0.0.0
       OBS_PORT: 8088
+      # 0.6.4: host binding of the Deployment country lock reads the HOST's machine ID (mounted below), never the container's
+      OBS_HOST_ID_FILES: /host/machine-id
     volumes:
       - ./certs/db/ca.crt:/certs/ca.crt:ro
+      - /etc/machine-id:/host/machine-id:ro
       - ./certs/https:/https:ro
     secrets: [pg_password, obs_encryption_keys, obs_admin_token, backup_keys, backup_s3_access_key_id, backup_s3_secret_access_key, oidc_client_secret]
     ports:

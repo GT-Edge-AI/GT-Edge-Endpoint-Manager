@@ -2,6 +2,60 @@
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
 
+## 0.6.4
+
+### Scope
+
+The server is locked to the country where it is deployed, and to the matching GT Edge Desktop data mode. The lock binds it to its host, and backups are watermarked by country. Also new: light and dark mode for the console, which opens in light mode.
+
+### Changes
+
+1. **Deployment country.** A new first step in the setup guide, also under Settings, Deployment country.
+   - The server suggests a country from its public IP address.
+   - The sysadmin confirms where the server is located ("Server is located in"), then the country and data mode it is locked to ("Lock to").
+   - The sysadmin types the country name to confirm.
+   - Data modes mirror GT Edge Desktop `src/lib/regions.js`: US Business, US Military (FedRAMP, United States only), Canada, Latin America & Caribbean, EU / EEA, Middle East & North Africa, Sub-Saharan Africa, India & South Asia, East Asia, Southeast Asia, Australia & New Zealand, Regional / Other and Private Mode.
+   - Countries come from ISO 3166-1. The country to mode mapping comes from the World Bank regions, plus the EU, EEA and UK lists (`scripts/build-countries.py`, `src/geo/countries.json`).
+2. **Never changed.** The lock is written once.
+   - The API answers 409 to any further write.
+   - The database refuses UPDATE, DELETE and TRUNCATE on `deployment_lock` (migration `009_deployment_lock.sql`).
+   - There is no reset, even for the super admin. Changing country means reinstalling with a fresh database.
+   - The lock is audited as `deployment.lock`.
+3. **Country suggestion.** The lookup is offline, with IP to Country Lite by DB-IP (CC BY 4.0), downloaded at image build time (`scripts/fetch-dbip.js`).
+   - The public address comes from `OBS_SERVER_PUBLIC_IP` or `OBS_PUBLIC_URL`.
+   - Failing those, one optional Cloudflare (US) request of at most 3 seconds finds it. `OBS_GEOIP_ONLINE=off` turns it off.
+   - Without a suggestion the sysadmin picks the country.
+4. **Host binding.** The lock records a SHA-256 of the host ID and is signed with the server's Ed25519 key.
+   - With Docker the host ID is the host's `/etc/machine-id`, mounted read-only. Outside Docker it is the product UUID when readable, otherwise the machine ID.
+   - On every start the server checks it and refuses to run on another host.
+   - The installer makes sure the host has a machine ID.
+5. **Backup watermarks.** Every backup carries a signed watermark inside its encryption: origin country, data mode, server ID, host ID and time.
+   - A watermarked backup restores only into a server locked to the same country. On a fresh install, `gt-log restore <backup> --lock-country <code> --confirm "<name>"` locks it first and binds it to its own host.
+   - Every backup and every restore attempt is audited, refused attempts included.
+   - Backups without a watermark restore only into an unlocked server.
+6. **Shown everywhere.** The lock appears in Settings, in the overview status, in `--validate`, at `GET /v1/info` (`deployment`, country and mode only, without the host ID) and in Desktop config files (`deployment`).
+   - New commands: `gt-log deployment [--suggest]` and `gt-log lock-deployment <code> [mode] --confirm "<name>"`.
+7. **Light and dark mode.** Light (the default), Dark and System. System follows the computer's setting, but only when someone picks it.
+   - All console colours are CSS variables. Text, tables, badges, buttons, fields and code blocks meet WCAG 2.1 AA contrast (4.5:1 or better) in both themes.
+   - The toggle sits in the header and on the sign-in screens, and the choice is kept in that browser (`localStorage`).
+   - `public/theme.js` loads in the page head, so the first paint already uses the right theme. The Content Security Policy is unchanged.
+8. **Layout fixes from the screenshot pass.**
+   - Buttons and badges stay on one line, and long values wrap without breaking words.
+   - The "What to send" checkboxes line up with their labels.
+   - Status lists stack on narrow screens, and keyboard focus has a visible outline.
+9. Package and installer version 0.6.4. New tests `test/deployment.test.js` and `test/theme.test.js`. New doc [docs/DEPLOYMENT_LOCK.md](docs/DEPLOYMENT_LOCK.md).
+
+### Security and audit impact
+
+- **Locking and restores.** The lock, host mismatches, backups and every restore attempt are audited. A refused restore on a fresh database is held in `pending_audit` and written to the chain after the next successful restore.
+- **Network.** The only new outbound connection is the optional Cloudflare lookup, which can be switched off.
+- **Public information.** `/v1/info` now shows the country and data mode, but never the host ID.
+
+### Known limitations
+
+- **Not copy protection.** This is policy enforcement with an audit trail. Someone with root on the host can change the code or the database.
+- **Cloned VMs.** A cloned VM keeps the machine ID of its source. Give clones a new one before installing.
+
 ## 0.6.3
 
 ### Scope

@@ -54,11 +54,14 @@ If you run the server in a virtual machine, set the VM's CPU type to **host** (P
 - [Single sign-on](docs/SSO.md)
 - [Ingest protocol](docs/PROTOCOL.md)
 - [GT Edge Desktop settings](docs/DESKTOP_CLIENT.md)
+- [Deployment country, host binding and backup watermarks](docs/DEPLOYMENT_LOCK.md)
 
 ## Good to know
 
 - GT Edge Log Server collects from GT Edge apps. It doesn't pull from other systems, correlate events or raise alerts. If you later adopt a SIEM, the exports make it easy to bring your history along.
 - Desktop apps never send prompts, replies, file contents, keys or passwords, and the server removes such fields if they ever appear.
+- Each server is locked to the country where it is deployed, and bound to its host. This happens once, in the setup guide, and can never be changed. To run in another country, reinstall with a fresh database. Backups restore only into a server in the same country. See [DEPLOYMENT_LOCK.md](docs/DEPLOYMENT_LOCK.md).
+- The country suggestion uses IP to Country Lite by [DB-IP](https://db-ip.com), licensed CC BY 4.0.
 - Please keep a copy of your encryption key file somewhere safe and separate from the server. Your records can't be read without it.
 
 We'd love to hear how it works for you.

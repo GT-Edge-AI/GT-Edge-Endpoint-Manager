@@ -1,0 +1,1503 @@
+{
+"source": {
+"countries": "ISO 3166-1 (Debian iso-codes)",
+"regions": "World Bank country classification (api.worldbank.org/v2/country)",
+"eu": "european-union.europa.eu EU countries; EEA EFTA: efta.int/eea"
+},
+"countries": [
+{
+"code": "AF",
+"name": "Afghanistan",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "AL",
+"name": "Albania",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "DZ",
+"name": "Algeria",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "AS",
+"name": "American Samoa",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "AD",
+"name": "Andorra",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "AO",
+"name": "Angola",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "AI",
+"name": "Anguilla",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "AQ",
+"name": "Antarctica",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "AG",
+"name": "Antigua and Barbuda",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "AR",
+"name": "Argentina",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "AM",
+"name": "Armenia",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "AW",
+"name": "Aruba",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "AU",
+"name": "Australia",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "oceania"
+},
+{
+"code": "AT",
+"name": "Austria",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "AZ",
+"name": "Azerbaijan",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "BS",
+"name": "Bahamas",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "BH",
+"name": "Bahrain",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "BD",
+"name": "Bangladesh",
+"worldBankRegion": "South Asia",
+"mode": "india"
+},
+{
+"code": "BB",
+"name": "Barbados",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "BY",
+"name": "Belarus",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "BE",
+"name": "Belgium",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "BZ",
+"name": "Belize",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "BJ",
+"name": "Benin",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "BM",
+"name": "Bermuda",
+"worldBankRegion": "North America",
+"mode": "other"
+},
+{
+"code": "BT",
+"name": "Bhutan",
+"worldBankRegion": "South Asia",
+"mode": "india"
+},
+{
+"code": "BO",
+"name": "Bolivia",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "BQ",
+"name": "Bonaire, Sint Eustatius and Saba",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "BA",
+"name": "Bosnia and Herzegovina",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "BW",
+"name": "Botswana",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "BV",
+"name": "Bouvet Island",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "BR",
+"name": "Brazil",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "IO",
+"name": "British Indian Ocean Territory",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "BN",
+"name": "Brunei Darussalam",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "sea"
+},
+{
+"code": "BG",
+"name": "Bulgaria",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "BF",
+"name": "Burkina Faso",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "BI",
+"name": "Burundi",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "CV",
+"name": "Cabo Verde",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "KH",
+"name": "Cambodia",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "sea"
+},
+{
+"code": "CM",
+"name": "Cameroon",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "CA",
+"name": "Canada",
+"worldBankRegion": "North America",
+"mode": "ca"
+},
+{
+"code": "KY",
+"name": "Cayman Islands",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "CF",
+"name": "Central African Republic",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "TD",
+"name": "Chad",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "CL",
+"name": "Chile",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "CN",
+"name": "China",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "eastasia"
+},
+{
+"code": "CX",
+"name": "Christmas Island",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "CC",
+"name": "Cocos (Keeling) Islands",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "CO",
+"name": "Colombia",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "KM",
+"name": "Comoros",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "CG",
+"name": "Congo",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "CD",
+"name": "Congo, The Democratic Republic of the",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "CK",
+"name": "Cook Islands",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "CR",
+"name": "Costa Rica",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "HR",
+"name": "Croatia",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "CU",
+"name": "Cuba",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "CW",
+"name": "Curaçao",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "CY",
+"name": "Cyprus",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "CZ",
+"name": "Czechia",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "CI",
+"name": "Côte d'Ivoire",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "DK",
+"name": "Denmark",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "DJ",
+"name": "Djibouti",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "DM",
+"name": "Dominica",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "DO",
+"name": "Dominican Republic",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "EC",
+"name": "Ecuador",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "EG",
+"name": "Egypt",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "SV",
+"name": "El Salvador",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "GQ",
+"name": "Equatorial Guinea",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "ER",
+"name": "Eritrea",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "EE",
+"name": "Estonia",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "SZ",
+"name": "Eswatini",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "ET",
+"name": "Ethiopia",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "FK",
+"name": "Falkland Islands (Malvinas)",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "FO",
+"name": "Faroe Islands",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "FJ",
+"name": "Fiji",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "FI",
+"name": "Finland",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "FR",
+"name": "France",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "GF",
+"name": "French Guiana",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "PF",
+"name": "French Polynesia",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "TF",
+"name": "French Southern Territories",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "GA",
+"name": "Gabon",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "GM",
+"name": "Gambia",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "GE",
+"name": "Georgia",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "DE",
+"name": "Germany",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "GH",
+"name": "Ghana",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "GI",
+"name": "Gibraltar",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "GR",
+"name": "Greece",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "GL",
+"name": "Greenland",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "GD",
+"name": "Grenada",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "GP",
+"name": "Guadeloupe",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "GU",
+"name": "Guam",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "GT",
+"name": "Guatemala",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "GG",
+"name": "Guernsey",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "GN",
+"name": "Guinea",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "GW",
+"name": "Guinea-Bissau",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "GY",
+"name": "Guyana",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "HT",
+"name": "Haiti",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "HM",
+"name": "Heard Island and McDonald Islands",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "VA",
+"name": "Holy See (Vatican City State)",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "HN",
+"name": "Honduras",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "HK",
+"name": "Hong Kong",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "eastasia"
+},
+{
+"code": "HU",
+"name": "Hungary",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "IS",
+"name": "Iceland",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "IN",
+"name": "India",
+"worldBankRegion": "South Asia",
+"mode": "india"
+},
+{
+"code": "ID",
+"name": "Indonesia",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "sea"
+},
+{
+"code": "IR",
+"name": "Iran",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "IQ",
+"name": "Iraq",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "IE",
+"name": "Ireland",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "IM",
+"name": "Isle of Man",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "IL",
+"name": "Israel",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "IT",
+"name": "Italy",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "JM",
+"name": "Jamaica",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "JP",
+"name": "Japan",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "eastasia"
+},
+{
+"code": "JE",
+"name": "Jersey",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "JO",
+"name": "Jordan",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "KZ",
+"name": "Kazakhstan",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "KE",
+"name": "Kenya",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "KI",
+"name": "Kiribati",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "KW",
+"name": "Kuwait",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "KG",
+"name": "Kyrgyzstan",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "LA",
+"name": "Laos",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "sea"
+},
+{
+"code": "LV",
+"name": "Latvia",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "LB",
+"name": "Lebanon",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "LS",
+"name": "Lesotho",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "LR",
+"name": "Liberia",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "LY",
+"name": "Libya",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "LI",
+"name": "Liechtenstein",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "LT",
+"name": "Lithuania",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "LU",
+"name": "Luxembourg",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "MO",
+"name": "Macao",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "eastasia"
+},
+{
+"code": "MG",
+"name": "Madagascar",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "MW",
+"name": "Malawi",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "MY",
+"name": "Malaysia",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "sea"
+},
+{
+"code": "MV",
+"name": "Maldives",
+"worldBankRegion": "South Asia",
+"mode": "india"
+},
+{
+"code": "ML",
+"name": "Mali",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "MT",
+"name": "Malta",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "eu"
+},
+{
+"code": "MH",
+"name": "Marshall Islands",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "MQ",
+"name": "Martinique",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "MR",
+"name": "Mauritania",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "MU",
+"name": "Mauritius",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "YT",
+"name": "Mayotte",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "MX",
+"name": "Mexico",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "FM",
+"name": "Micronesia, Federated States of",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "MD",
+"name": "Moldova",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "MC",
+"name": "Monaco",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "MN",
+"name": "Mongolia",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "eastasia"
+},
+{
+"code": "ME",
+"name": "Montenegro",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "MS",
+"name": "Montserrat",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "MA",
+"name": "Morocco",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "MZ",
+"name": "Mozambique",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "MM",
+"name": "Myanmar",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "sea"
+},
+{
+"code": "NA",
+"name": "Namibia",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "NR",
+"name": "Nauru",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "NP",
+"name": "Nepal",
+"worldBankRegion": "South Asia",
+"mode": "india"
+},
+{
+"code": "NL",
+"name": "Netherlands",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "NC",
+"name": "New Caledonia",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "NZ",
+"name": "New Zealand",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "oceania"
+},
+{
+"code": "NI",
+"name": "Nicaragua",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "NE",
+"name": "Niger",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "NG",
+"name": "Nigeria",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "NU",
+"name": "Niue",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "NF",
+"name": "Norfolk Island",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "KP",
+"name": "North Korea",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "eastasia"
+},
+{
+"code": "MK",
+"name": "North Macedonia",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "MP",
+"name": "Northern Mariana Islands",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "NO",
+"name": "Norway",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "OM",
+"name": "Oman",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "PK",
+"name": "Pakistan",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "PW",
+"name": "Palau",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "PS",
+"name": "Palestine, State of",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "PA",
+"name": "Panama",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "PG",
+"name": "Papua New Guinea",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "PY",
+"name": "Paraguay",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "PE",
+"name": "Peru",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "PH",
+"name": "Philippines",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "sea"
+},
+{
+"code": "PN",
+"name": "Pitcairn",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "PL",
+"name": "Poland",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "PT",
+"name": "Portugal",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "PR",
+"name": "Puerto Rico",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "QA",
+"name": "Qatar",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "RO",
+"name": "Romania",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "RU",
+"name": "Russian Federation",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "RW",
+"name": "Rwanda",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "RE",
+"name": "Réunion",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "BL",
+"name": "Saint Barthélemy",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "SH",
+"name": "Saint Helena, Ascension and Tristan da Cunha",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "KN",
+"name": "Saint Kitts and Nevis",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "LC",
+"name": "Saint Lucia",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "MF",
+"name": "Saint Martin (French part)",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "PM",
+"name": "Saint Pierre and Miquelon",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "VC",
+"name": "Saint Vincent and the Grenadines",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "WS",
+"name": "Samoa",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "SM",
+"name": "San Marino",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "ST",
+"name": "Sao Tome and Principe",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "SA",
+"name": "Saudi Arabia",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "SN",
+"name": "Senegal",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "RS",
+"name": "Serbia",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "SC",
+"name": "Seychelles",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "SL",
+"name": "Sierra Leone",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "SG",
+"name": "Singapore",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "sea"
+},
+{
+"code": "SX",
+"name": "Sint Maarten (Dutch part)",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "SK",
+"name": "Slovakia",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "SI",
+"name": "Slovenia",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "SB",
+"name": "Solomon Islands",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "SO",
+"name": "Somalia",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "ZA",
+"name": "South Africa",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "GS",
+"name": "South Georgia and the South Sandwich Islands",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "KR",
+"name": "South Korea",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "eastasia"
+},
+{
+"code": "SS",
+"name": "South Sudan",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "ES",
+"name": "Spain",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "LK",
+"name": "Sri Lanka",
+"worldBankRegion": "South Asia",
+"mode": "india"
+},
+{
+"code": "SD",
+"name": "Sudan",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "SR",
+"name": "Suriname",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "SJ",
+"name": "Svalbard and Jan Mayen",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "SE",
+"name": "Sweden",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "CH",
+"name": "Switzerland",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "SY",
+"name": "Syria",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "TW",
+"name": "Taiwan",
+"worldBankRegion": null,
+"mode": "eastasia"
+},
+{
+"code": "TJ",
+"name": "Tajikistan",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "TZ",
+"name": "Tanzania",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "TH",
+"name": "Thailand",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "sea"
+},
+{
+"code": "TL",
+"name": "Timor-Leste",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "sea"
+},
+{
+"code": "TG",
+"name": "Togo",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "TK",
+"name": "Tokelau",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "TO",
+"name": "Tonga",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "TT",
+"name": "Trinidad and Tobago",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "TN",
+"name": "Tunisia",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "TM",
+"name": "Turkmenistan",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "TC",
+"name": "Turks and Caicos Islands",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "TV",
+"name": "Tuvalu",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "TR",
+"name": "Türkiye",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "UG",
+"name": "Uganda",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "UA",
+"name": "Ukraine",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "AE",
+"name": "United Arab Emirates",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "GB",
+"name": "United Kingdom",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "eu"
+},
+{
+"code": "US",
+"name": "United States",
+"worldBankRegion": "North America",
+"mode": "us"
+},
+{
+"code": "UM",
+"name": "United States Minor Outlying Islands",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "UY",
+"name": "Uruguay",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "UZ",
+"name": "Uzbekistan",
+"worldBankRegion": "Europe & Central Asia",
+"mode": "other"
+},
+{
+"code": "VU",
+"name": "Vanuatu",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "other"
+},
+{
+"code": "VE",
+"name": "Venezuela",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "VN",
+"name": "Vietnam",
+"worldBankRegion": "East Asia & Pacific",
+"mode": "sea"
+},
+{
+"code": "VG",
+"name": "Virgin Islands, British",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "VI",
+"name": "Virgin Islands, U.S.",
+"worldBankRegion": "Latin America & Caribbean",
+"mode": "latam"
+},
+{
+"code": "WF",
+"name": "Wallis and Futuna",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "EH",
+"name": "Western Sahara",
+"worldBankRegion": null,
+"mode": "other"
+},
+{
+"code": "YE",
+"name": "Yemen",
+"worldBankRegion": "Middle East, North Africa, Afghanistan & Pakistan",
+"mode": "mena"
+},
+{
+"code": "ZM",
+"name": "Zambia",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "ZW",
+"name": "Zimbabwe",
+"worldBankRegion": "Sub-Saharan Africa",
+"mode": "africa"
+},
+{
+"code": "AX",
+"name": "Åland Islands",
+"worldBankRegion": null,
+"mode": "other"
+}
+]
+}

@@ -13,7 +13,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 const isPrivate = (a) => isLoopback(a) || /^(::ffff:)?(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a) || /^f[cd]/i.test(a);
 
-function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, log = () => {} }) {
+function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, deployment = null, log = () => {} }) {
   const started = Date.now();
   const buckets = new Map();   // per-key rate limit: { count, windowStart }
 
@@ -107,7 +107,17 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
     try { return [200, await desktopConfigs.enroll(await readBody(req), ip)]; } catch (e) { if (e.status === 401 || e.status === 400) { f.n++; enrollFails.set(ip, f); } throw e; }
   });
   on('GET', '/healthz', async () => { let dbOk = false; try { dbOk = await db.ping(); } catch (_) {} return [dbOk ? 200 : 503, { ok: dbOk, db: dbOk ? 'up' : 'down', version: pkg.version, uptimeSec: Math.round((Date.now() - started) / 1000) }]; });
-  on('GET', '/v1/info', async () => [200, { product: PRODUCT, productId: PRODUCT_ID, formerNames: FORMER_NAMES, version: pkg.version, schema: 2, ingestUrl: cfg.publicUrl + '/v1/ingest', tls: 'TLS 1.3 required' , ...(await certInfo()) }]);
+  on('GET', '/v1/info', async () => [200, { product: PRODUCT, productId: PRODUCT_ID, formerNames: FORMER_NAMES, version: pkg.version, schema: 2, ingestUrl: cfg.publicUrl + '/v1/ingest', tls: 'TLS 1.3 required' , ...(await certInfo()), deployment: await publicDeployment() }]);
+  // 0.6.4: the Deployment country lock (public: country and data mode only, never the host ID)
+  async function publicDeployment() {
+    if (!deployment) return null;
+    try { const r = await deployment.get(); return r ? { locked: true, country: r.country, countryName: r.country_name, mode: r.mode, modeLabel: (require('./regions').BY_ID[r.mode] || {}).label, lockedAt: new Date(r.locked_at).toISOString(), hostBound: true, serverId: r.server_id } : { locked: false }; } catch (_) { return null; }
+  }
+  on('GET', '/api/deployment', async (req) => { await need(req); return [200, await deployment.status({ withLists: new URL(req.url, 'http://x').searchParams.get('lists') !== '0' })]; });
+  on('POST', '/api/deployment/suggest', async (req) => { await need(req, 'admin'); return [200, await deployment.suggest(true)]; });
+  on('POST', '/api/deployment/lock', async (req) => { const who = await need(req, 'admin'); return [201, await deployment.lock(await readBody(req), who)]; });
+  // no way to change or remove the lock, by design (Tom, Dec 7 1:20 PM)
+  for (const m of ['PUT', 'PATCH', 'DELETE']) on(m, '/api/deployment', async (req) => { await need(req, 'admin'); throw httpErr(409, 'the deployment country can never be changed; changing country means reinstalling with a fresh database'); });
 
   // ---- device (Desktop app) API ----
   on('POST', '/v1/ingest', async (req) => { const key = await deviceKey(req); const body = await readBody(req); const r = await store.ingest(key, body, clientIp(req)); return [r.rejected.length && !r.stored && !r.duplicates ? 400 : 200, r]; });

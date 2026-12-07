@@ -8,7 +8,7 @@
 //   gen-encryption-key [kid]     print a new at-rest encryption key entry (kid:base64)
 //   head                         print the chain head (seq + hash) for an external record
 //   backup-now | backup-list     run / list encrypted backups in object storage
-//   restore <object|file>        restore a backup into an EMPTY database
+//   restore <object|file> [--lock-country CC [--mode m] --confirm "Name"]   restore a backup into an EMPTY database
 //   lake-status | lake-flush     streaming to object storage: show state / upload pending records now
 //   verify-lake                  check the hash chain of the records in object storage (and the join to local)
 //   ensure-admin <email> [name]  create the first administrator if that account does not exist (password printed once)
@@ -17,6 +17,8 @@
 //   list-users                   list console users and roles (no secrets)
 //   disable-user | enable-user <email>   (enable-user also approves a single sign-on request)
 //   desktop-config <label> [days] [--passphrase-stdin]   encrypted, signed Desktop config file (JSON on stdout; passphrase generated unless given)
+//   deployment [--suggest]       Deployment country lock and host binding (JSON); --suggest looks up the country from the public IP
+//   lock-deployment <CC> [mode] --confirm "<country name>"   PERMANENT: lock the country and data mode and bind to this host
 //   cert-info                    HTTPS certificate SHA-256 fingerprint, subject and expiry
 const { loadConfig } = require('./config');
 const { openDb } = require('./db');
@@ -41,6 +43,20 @@ async function main([cmd, ...args]) {
     // settings saved in the web console (object storage, streaming) apply to the command line too; env values still win
     if (/^(lake-|verify-lake|backup-)/.test(cmd)) await createRuntime({ cfg, db, cipher, store, env: process.env }).load();
     const actor = { subject: 'cli', method: 'cli', role: 'admin' };
+    // 0.6.4: the Deployment country lock (web console first; this is the secondary path). There is no command to change it.
+    const deployment = require('./deployment').createDeployment({ cfg, db, store, signer: require('./desktopconfig').createDesktopConfigs({ cfg, db, store, cipher }).signingKey });
+    if (cmd === 'deployment') {
+      const s = await deployment.status({ withLists: false });
+      if (args.includes('--suggest') && !s.locked) s.suggestion = await deployment.suggest(true);
+      console.log(JSON.stringify({ locked: s.locked, country: s.country || null, countryName: s.countryName || null, mode: s.mode || null, modeLabel: s.modeLabel || null, lockedAt: s.lockedAt || null, lockedBy: s.lockedBy || null, serverId: s.serverId || null, host: s.host, suggestion: s.suggestion || undefined })); return 0;
+    }
+    if (cmd === 'lock-deployment') {
+      // gt-log lock-deployment <country code> [mode] --confirm "<country name>"   (PERMANENT)
+      const i = args.indexOf('--confirm'); const confirm = i >= 0 ? args[i + 1] : ''; const pos = args.filter((a, j) => j !== i && j !== i + 1);
+      if (!pos[0] || !confirm) { console.error('usage: gt-log lock-deployment <country code> [mode] --confirm "<country name>"   (permanent: can never be changed)'); return 2; }
+      const s = await deployment.lock({ country: pos[0], mode: pos[1], confirm }, actor);
+      console.log(`LOCKED to ${s.countryName} (${s.modeLabel}) and bound to this host. This can never be changed.`); return 0;
+    }
     if (cmd === 'migrate') { console.log('Migrations are up to date.'); return 0; }
     if (cmd === 'verify') { const r = await store.verify(); await store.audit('verify', actor, { ok: r.ok, checked: r.checked }, r.ok ? `Integrity check passed (${r.checked} records)` : `Integrity check FAILED at record ${r.seq}`); console.log(JSON.stringify(r, null, 2)); return r.ok ? 0 : 1; }
     if (cmd === 'issue-key') { const k = await store.createKey({ name: args[0], deviceId: args[1] }, actor); console.log(`Server address: ${k.publicUrl}\nAPI key (shown once): ${k.key}`); return 0; }
@@ -56,14 +72,19 @@ async function main([cmd, ...args]) {
         console.log(JSON.stringify(r, null, 2)); return r.ok ? 0 : 1;
       } finally { lake.stop(); }
     }
-    if (cmd === 'backup-now') { const r = await createBackups({ cfg, db, store }).run(actor, 'cli'); console.log(JSON.stringify(r, null, 2)); return 0; }
+    if (cmd === 'backup-now') { const r = await createBackups({ cfg, db, store, deployment }).run(actor, 'cli'); console.log(JSON.stringify(r, null, 2)); return 0; }
     if (cmd === 'backup-list') { for (const o of await createBackups({ cfg, db, store }).list()) console.log(`${o.lastModified}  ${String(o.size).padStart(12)}  ${o.key}`); return 0; }
     if (cmd === 'restore') {
-      // gt-log restore <object-name | local file>   (into an EMPTY database; see docs/BACKUP.md)
-      const src = args[0]; if (!src) { console.error('usage: gt-log restore <backup object name or local .gtobk file>'); return 2; }
+      // gt-log restore <object-name | local file> [--lock-country <CC> [--mode <mode>] --confirm "<country name>"]
+      // into an EMPTY database; see docs/BACKUP.md. A watermarked backup needs a server locked to the same country:
+      // --lock-country locks this fresh server (PERMANENTLY, bound to this host) before the restore.
+      const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+      const lockAs = opt('--lock-country') ? { country: opt('--lock-country'), mode: opt('--mode'), confirm: opt('--confirm') || '' } : null;
+      const src = args.find((a, i) => !a.startsWith('--') && !['--lock-country', '--mode', '--confirm'].includes(args[i - 1]));
+      if (!src) { console.error('usage: gt-log restore <backup object name or local .gtobk file> [--lock-country <CC> [--mode <mode>] --confirm "<country name>"]'); return 2; }
       let source = src;
       if (!require('fs').existsSync(src)) { const b = cfg.backup; source = await createS3({ endpoint: b.endpoint, region: b.region, bucket: b.bucket, prefix: b.prefix, accessKeyId: b.accessKeyId, secretAccessKey: b.secretAccessKey, pathStyle: b.pathStyle }).get(src); }
-      const r = await restore({ db, store, cfg, source, actor });
+      const r = await restore({ db, store, cfg, source, actor, deployment, lockAs });
       console.log(`Restored ${r.counts.records || 0} records (backup created ${r.manifest.createdAt}).\nAudit chain verification after restore: ${r.verify.ok ? 'PASSED (' + r.verify.checked + ' records)' : 'FAILED - ' + r.verify.error}`);
       return r.verify.ok ? 0 : 1;
     }
