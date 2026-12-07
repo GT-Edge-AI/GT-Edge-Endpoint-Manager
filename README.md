@@ -1,4 +1,4 @@
-# GT Edge Observability Server
+# GT Edge Log Server
 
 **One calm, trustworthy place for your GT Edge logs.**
 
