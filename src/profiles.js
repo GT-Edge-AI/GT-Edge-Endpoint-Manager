@@ -1,5 +1,6 @@
 'use strict';
 const SEND = require('./sendlock');
+const ALLOW = require('./allowlist');
 // 0.6.5 (Tom, Dec 7 1:47 PM): Endpoint profiles. GT Edge Endpoint Manager is also the configuration tool for GT Edge Desktop endpoints.
 // A profile sets what Desktop allows: models (from Desktop's own US / EU catalog; Chinese model families are never offered
 // and are refused), engines, data mode (the server's locked mode or stricter), inference providers, telemetry level, update
@@ -31,6 +32,7 @@ const DEFAULT_PROFILE = (mode) => ({
   engines: ['llamacpp', 'ollama'], providers: [], fedramp: [],
   telemetry: { enabled: true, level: 'warn', conversations: true, systemEvents: true, accessLogs: true, modelChanges: true },
   send: { required: false, locked: false },
+  allow: ALLOW.OFF(),
   updates: { channel: 'stable', pinnedVersion: '' },
   features: { documents: true, serverDocuments: true, webSearch: false, imageGeneration: true, videoGeneration: false, agents: true, customLogo: false },
   limits: { maxTokens: 8192, contextSize: 8192, monthlyBudgetUsd: 0, budgetHardStop: true },
@@ -71,6 +73,8 @@ function validate(input = {}, serverMode) {
   p.telemetry = { enabled: bool(t.enabled, true), level: t.level || 'warn', conversations: bool(t.conversations, true), systemEvents: bool(t.systemEvents, true), accessLogs: bool(t.accessLogs, true), modelChanges: bool(t.modelChanges, true) };
   // 0.6.6: "Require conversations be sent" also locks every send field; a profile that requires it cannot switch sending off
   p.send = SEND.normalize(input.send); p.telemetry = SEND.enforce(p.telemetry, p.send, 'the profile');
+  // 0.6.7: model and provider allow list, off and empty unless an administrator sets it (ALLOWLIST_SCHEMA.md)
+  p.allow = ALLOW.normalize(input.allow, { isBlocked });
   const u = input.updates || {};
   if (u.channel !== undefined && !CHANNELS.includes(u.channel)) throw httpErr(400, 'update channel must be stable, beta or pinned');
   const pinned = String(u.pinnedVersion || '').trim(); if ((u.channel || 'stable') === 'pinned' && !/^\d+\.\d+\.\d+$/.test(pinned)) throw httpErr(400, 'a pinned update channel needs a version such as 4.3.65');
@@ -110,7 +114,7 @@ function createProfiles({ db, store, signer, deployment, integrity = () => ({ st
     try { await db.run('INSERT INTO endpoint_profiles (id, name, version, profile, document, signature, created_by, updated_by) VALUES ($1,$2,1,$3::jsonb,$4,$5,$6,$6)', [id, name, JSON.stringify(profile), doc, sig, actor.subject]); }
     catch (e) { if (e.code === '23505') throw httpErr(409, `a profile named "${name}" already exists`); throw e; }
     await store.audit('profile.create', actor, { id, name, version: 1, profile }, `Created endpoint profile "${name}"`);
-    return get(id);
+    return withWarnings(await get(id));
   }
   async function update(id, input, actor) {
     const cur = await get(id); if (!cur || cur.archived_at) throw httpErr(404, 'no such profile');
@@ -119,8 +123,10 @@ function createProfiles({ db, store, signer, deployment, integrity = () => ({ st
     const { doc, sig } = await sign(id, name, version, profile);
     await db.run('UPDATE endpoint_profiles SET name = $2, version = $3, profile = $4::jsonb, document = $5, signature = $6, updated_at = now(), updated_by = $7 WHERE id = $1', [id, name, version, JSON.stringify(profile), doc, sig, actor.subject]);
     await store.audit('profile.update', actor, { id, name, version, from: cur.profile, to: profile }, `Changed endpoint profile "${name}" to version ${version}; devices pick it up on their next sync`);
-    return get(id);
+    if (JSON.stringify((cur.profile || {}).allow || ALLOW.OFF()) !== JSON.stringify(profile.allow)) await store.audit('allowlist.update', actor, { profileId: id, name, version, from: (cur.profile || {}).allow || null, to: profile.allow }, `Changed the model and provider allow list in profile "${name}" (${profile.allow.enabled ? 'on' : 'off'})`);
+    return withWarnings(await get(id));
   }
+  const withWarnings = (r) => (r ? { ...r, allowWarnings: ALLOW.warnings(r.profile && r.profile.allow) } : r);
   async function archive(id, actor) {
     const cur = await get(id); if (!cur) throw httpErr(404, 'no such profile');
     const n = (await db.get('SELECT count(*)::int AS n FROM api_keys WHERE profile_id = $1 AND revoked_at IS NULL', [id])).n;

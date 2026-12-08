@@ -429,6 +429,7 @@ function editProfile(p) {
   const c = profCat; const v = p ? p.profile : c.defaults; const box = $('#profile-editor');
   const chk = (name, val, label, extra = '') => `<label class="check"><input type="checkbox" name="${name}" value="${esc(val)}" ${extra}> ${label}</label>`;
   const has = (arr, x) => (arr || []).includes(x);
+  const al0 = v.allow || {}; const al = { enabled: !!al0.enabled, locked: !!al0.locked, models: { families: [], exact: [], patterns: [], ...(al0.models || {}) }, providers: { exact: [], patterns: [], ...(al0.providers || {}) } };
   box.innerHTML = `<form class="card" id="prof-form">
     <h3>${p ? 'Edit ' + esc(p.name) + ' (v' + p.version + ')' : 'New endpoint profile'}</h3>
     <div class="form-grid">
@@ -448,6 +449,17 @@ function editProfile(p) {
     <fieldset data-remote><legend>Inference providers</legend><input type="search" name="pfilter" placeholder="Filter providers" aria-label="Filter providers">
       <div class="check-grid scroll-list" data-plist>${c.providers.map((x) => chk('provider', x.id, `${esc(x.name)} <span class="muted small">${esc(x.country || '')}</span>`, has(v.providers, x.id) ? 'checked' : '')).join('')}</div>
       <p class="muted small">US Military uses FedRAMP services instead:</p><div class="check-grid">${c.fedramp.map((x) => chk('fedramp', x.id, `${esc(x.provider)} ${esc(x.offering)} <span class="muted small">${esc(x.level)}</span>`, has(v.fedramp, x.id) ? 'checked' : '')).join('')}</div></fieldset>
+    <fieldset data-allow><legend>Model and inference provider allow list</legend>
+      <p class="muted small">Off and empty until you set it. When on, Desktop only runs models and providers that match an entry below, for chats, agents, embeddings, speed tests and benchmarks, local and remote. There is no default list.</p>
+      ${chk('al_enabled', '1', '<b>Use the allow list</b>', al.enabled ? 'checked' : '')} ${chk('al_locked', '1', 'Lock the Desktop (users cannot change or turn off the list)', al.locked ? 'checked' : '')}
+      <div class="form-grid">
+        <label class="field">Approved model families, one per line<textarea name="al_families" rows="3" placeholder="llama&#10;gemma">${esc(al.models.families.join('\n'))}</textarea></label>
+        <label class="field">Approved models (exact id), one per line<textarea name="al_exact" rows="3" placeholder="llama3.2:3b&#10;gemma2:2b">${esc(al.models.exact.join('\n'))}</textarea></label>
+        <label class="field">Approved model patterns (* and ?), one per line<textarea name="al_patterns" rows="3" placeholder="*-instruct">${esc(al.models.patterns.join('\n'))}</textarea></label>
+        <label class="field">Approved providers or engines (exact), one per line<textarea name="al_pexact" rows="3" placeholder="ollama&#10;built-in llama.cpp&#10;api.openai.com">${esc(al.providers.exact.join('\n'))}</textarea></label>
+        <label class="field">Approved provider patterns (* and ?), one per line<textarea name="al_ppatterns" rows="3" placeholder="*.openai.azure.com">${esc(al.providers.patterns.join('\n'))}</textarea></label>
+      </div>
+      <p class="muted small">A request is allowed only when both its model and its provider are approved. An empty list while the allow list is on approves nothing in it.</p></fieldset>
     <fieldset><legend>Features and logging</legend><div class="check-grid">
       ${[['documents', 'My documents'], ['serverDocuments', 'Server documents'], ['webSearch', 'Web search (US Business only)'], ['imageGeneration', 'Image generation'], ['videoGeneration', 'Video generation'], ['agents', 'Agents'], ['customLogo', 'Own logo']].map(([k, l]) => chk('f_' + k, '1', l, v.features[k] ? 'checked' : '')).join('')}
       ${[['enabled', 'Send telemetry'], ['conversations', 'Conversations'], ['systemEvents', 'System events'], ['accessLogs', 'Access logs'], ['modelChanges', 'Model changes']].map(([k, l]) => chk('t_' + k, '1', l, v.telemetry[k] ? 'checked' : '')).join('')}
@@ -465,6 +477,7 @@ function editProfile(p) {
   rq.addEventListener('change', syncReq); syncReq();
   const vals = (n) => $$(`#prof-form [name=${n}]:checked`).map((x) => x.value);
   const on = (n) => !!f.querySelector(`[name=${n}]`).checked;
+  const lines = (n) => f.elements[n].value.split('\n').map((x) => x.trim()).filter(Boolean);
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = { name: f.name.value, dataMode: f.dataMode.value, localModelsOnly: on('localModelsOnly'),
@@ -473,8 +486,9 @@ function editProfile(p) {
       updates: { channel: f.channel.value, pinnedVersion: f.pinnedVersion.value },
       features: Object.fromEntries(['documents', 'serverDocuments', 'webSearch', 'imageGeneration', 'videoGeneration', 'agents', 'customLogo'].map((k) => [k, on('f_' + k)])),
       limits: { maxTokens: Number(f.maxTokens.value), contextSize: Number(f.contextSize.value), monthlyBudgetUsd: Number(f.monthlyBudgetUsd.value), budgetHardStop: on('budgetHardStop') },
-      send: { required: on('requireSend'), locked: on('requireSend') }, lockSettings: on('lockSettings'), notes: f.notes.value };
-    try { await api(p ? 'PUT' : 'POST', p ? `/api/profiles/${p.id}` : '/api/profiles', body); box.innerHTML = ''; endpoints(); } catch (err) { say(f, err.message, true); }
+      send: { required: on('requireSend'), locked: on('requireSend') }, lockSettings: on('lockSettings'), notes: f.notes.value,
+      allow: { enabled: on('al_enabled'), locked: on('al_locked'), mode: 'block', models: { families: lines('al_families'), exact: lines('al_exact'), patterns: lines('al_patterns') }, providers: { exact: lines('al_pexact'), patterns: lines('al_ppatterns') } } };
+    try { const r = await api(p ? 'PUT' : 'POST', p ? `/api/profiles/${p.id}` : '/api/profiles', body); box.innerHTML = ''; await endpoints(); if (r && r.allowWarnings && r.allowWarnings.length) alert('Saved. Please note:\n\n' + r.allowWarnings.join('\n')); } catch (err) { say(f, err.message, true); }
   });
 }
 

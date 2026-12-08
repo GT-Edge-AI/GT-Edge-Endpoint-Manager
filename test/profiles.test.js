@@ -40,7 +40,7 @@ test('profiles: lock first, stricter modes only, signed versions, assignment, sy
     r = await s.admin('POST', '/api/profiles', { name: 'Finance laptops', models: { allow: m, custom: ['ollama:llama3.2:3b'] }, engines: ['ollama', 'remote'], providers: [cat.providers[0].id], telemetry: { level: 'info' }, updates: { channel: 'pinned', pinnedVersion: '4.3.66' } });
     assert.equal(r.status, 201, r.text); const prof = r.body;
     assert.equal(prof.version, 1); assert.deepEqual(prof.profile.models.allow, m); assert.equal(prof.profile.allowChineseModels, false); assert.equal(prof.document.type, 'gt-edge-em-endpoint-profile');
-    assert.deepEqual(prof.document.deployment, { country: 'US', mode: 'us' });
+    assert.deepEqual(prof.document.deployment, { country: 'US', mode: 'us', region: 'us', isEu: false });
     assert.equal((await s.admin('POST', '/api/profiles', { name: 'finance LAPTOPS' })).status, 409, 'names are unique');
     const priv = await s.admin('POST', '/api/profiles', { name: 'Sterile', dataMode: 'private', engines: ['llamacpp', 'remote'], providers: [cat.providers[0].id], features: { webSearch: true } });
     assert.equal(priv.status, 201); assert.equal(priv.body.profile.localModelsOnly, true); assert.deepEqual(priv.body.profile.engines, ['llamacpp']); assert.deepEqual(priv.body.profile.providers, []); assert.equal(priv.body.profile.features.webSearch, false);
