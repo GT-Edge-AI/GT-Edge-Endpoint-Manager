@@ -13,7 +13,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 const isPrivate = (a) => isLoopback(a) || /^(::ffff:)?(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a) || /^f[cd]/i.test(a);
 
-function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, deployment = null, profiles = null, integrity = null, pgConnector = null, log = () => {} }) {
+function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, deployment = null, profiles = null, integrity = null, pgConnector = null, configPush = null, log = () => {} }) {
   const started = Date.now();
   const buckets = new Map();   // per-key rate limit: { count, windowStart }
 
@@ -133,10 +133,20 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
     return [r.rejected.length && !r.stored && !r.duplicates ? 400 : 200, r]; });
   // 0.6.5: Desktop pulls its signed endpoint profile on every sync (If-None-Match: the version it has)
   on('GET', '/v1/profile', async (req) => {
-    const key = await deviceKey(req); const r = await profiles.forKey(key, { ifVersion: String(req.headers['if-none-match'] || '').replace(/"/g, '') || null });
-    if (r.notModified) return [304, '', { etag: '"' + r.version + '"' }];
-    return [200, { profile: r.profile, version: r.version || null, serverIntegrity: r.integrity }];
+    const key = await deviceKey(req); const inm = String(req.headers['if-none-match'] || '').replace(/"/g, '') || null;
+    // 0.6.7 config push (CONFIG_PUSH_CONTRACT.md): a managed host also gets its signed "push"; the ETag is then "<profile version>.<push version>"
+    const p = configPush ? await configPush.forKey(key) : null;
+    if (!p) {
+      const r = await profiles.forKey(key, { ifVersion: inm });
+      if (r.notModified) return [304, '', { etag: '"' + r.version + '"' }];
+      return [200, { profile: r.profile, version: r.version || null, serverIntegrity: r.integrity }];
+    }
+    const r = await profiles.forKey(key, {}); const etag = `${r.version || 0}.${p.version}`;
+    if (inm === etag) return [304, '', { etag: '"' + etag + '"' }];
+    return [200, { profile: r.profile, version: r.version || null, serverIntegrity: r.integrity, push: p.push, pushSignature: p.pushSignature, etag }, { etag: '"' + etag + '"', 'cache-control': 'no-store' }];
   });
+  on('POST', '/v1/host-key', async (req) => { const key = await deviceKey(req); if (!configPush) throw httpErr(404, 'not found'); return [200, await configPush.registerHostKey(key, await readBody(req), clientIp(req))]; });
+  on('POST', '/v1/push/ack', async (req) => { const key = await deviceKey(req); if (!configPush) throw httpErr(404, 'not found'); return [200, await configPush.ack(key, await readBody(req))]; });
   on('GET', '/v1/ping', async (req) => { const key = await deviceKey(req); return [200, { ok: true, product: PRODUCT, productId: PRODUCT_ID, version: pkg.version, schema: 2, keyName: key.name, deviceId: key.device_id || null, serverTime: new Date().toISOString() }]; });
 
   // ---- auth ----
@@ -220,6 +230,23 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
   on('GET', '/api/sso', async (req) => { await need(req, 'admin'); return [200, await runtime.ssoView()]; });
   on('PUT', '/api/sso', async (req) => { const who = await need(req, 'admin'); return [200, await runtime.putSso(await readBody(req), who)]; });
   on('POST', '/api/sso/test', async (req) => { const who = await need(req, 'admin'); return [200, await runtime.testSso(await readBody(req), who)]; });
+  // ---- 0.6.7 config push: endpoints, agent templates, provider keys (values never returned), groups, assignments, host status ----
+  on('GET', '/api/push', async (req) => { await need(req); return [200, { ...(await configPush.list()), hosts: await configPush.status() }]; });
+  on('GET', '/api/push/templates/:id', async (req, res, p) => { await need(req); return [200, await configPush.getTemplate(p.id)]; });
+  on('POST', '/api/inference-endpoints', async (req) => { const who = await need(req, 'admin'); return [201, await configPush.saveEndpoint(null, await readBody(req), who)]; });
+  on('PUT', '/api/inference-endpoints/:id', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await configPush.saveEndpoint(p.id, await readBody(req), who)]; });
+  on('DELETE', '/api/inference-endpoints/:id', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await configPush.deleteEndpoint(p.id, who)]; });
+  on('POST', '/api/agent-templates', async (req) => { const who = await need(req, 'admin'); return [201, await configPush.saveTemplate(null, await readBody(req), who)]; });
+  on('PUT', '/api/agent-templates/:id', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await configPush.saveTemplate(p.id, await readBody(req), who)]; });
+  on('DELETE', '/api/agent-templates/:id', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await configPush.deleteTemplate(p.id, who)]; });
+  on('POST', '/api/provider-keys', async (req) => { const who = await need(req, 'admin'); return [201, await configPush.createKey(await readBody(req), who)]; });
+  on('POST', '/api/provider-keys/:ref/rotate', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await configPush.rotateKey(p.ref, await readBody(req), who)]; });
+  on('PATCH', '/api/provider-keys/:ref', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await configPush.updateKey(p.ref, await readBody(req), who)]; });
+  on('POST', '/api/provider-keys/:ref/revoke', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await configPush.revokeKey(p.ref, who)]; });
+  on('POST', '/api/provider-keys/:ref/purge-versions', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await configPush.purgeOldVersions(p.ref, who)]; });
+  on('POST', '/api/groups', async (req) => { const who = await need(req, 'admin'); return [201, await configPush.saveGroup(null, await readBody(req), who)]; });
+  on('PUT', '/api/groups/:id', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await configPush.saveGroup(p.id, await readBody(req), who)]; });
+  on('PUT', '/api/assignments', async (req) => { const who = await need(req, 'admin'); return [200, await configPush.setAssignments(await readBody(req), who)]; });
   // ---- 0.6.7 Postgres connector (admin only): read-only roles on the reporting views; the connection string is shown once ----
   const noStore = { 'cache-control': 'no-store' };
   on('GET', '/api/pg-connector', async (req) => { await need(req, 'admin'); return [200, await pgConnector.view()]; });

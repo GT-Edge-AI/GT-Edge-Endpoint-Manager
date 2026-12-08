@@ -17,6 +17,7 @@ const { createUsers } = require('./users');
 const { createRuntime } = require('./runtime');
 const { createForwarding } = require('./forwarding');
 const { createPgConnector } = require('./pgconnector');
+const { createConfigPush } = require('./configpush');
 const { createDesktopConfigs } = require('./desktopconfig');
 const { createDeployment } = require('./deployment');
 const { createIntegrity } = require('./codeintegrity');
@@ -59,7 +60,8 @@ async function start(env = process.env, opts = {}) {
   store.setForwardGuard(() => forwarding.guardSeq());
   runtime.onChange(async (what) => { if (what === 'storage' || what === 'lake') lake.reset(); if (what === 'sso') auth.reset(); });
   const pgConnector = createPgConnector({ cfg, db, store });
-  const handler = createApp({ cfg, db, store, auth, backups, lake, vault, users, runtime, cipher, forwarding, desktopConfigs, deployment, profiles, integrity, pgConnector, log });
+  const configPush = createConfigPush({ db, store, cipher, signingKey: () => desktopConfigs.signingKey() });
+  const handler = createApp({ cfg, db, store, auth, backups, lake, vault, users, runtime, cipher, forwarding, desktopConfigs, deployment, profiles, integrity, pgConnector, configPush, log });
   const server = cfg.tlsCert
     ? https.createServer({ cert: fs.readFileSync(cfg.tlsCert), key: fs.readFileSync(cfg.tlsKey), minVersion: 'TLSv1.3' }, handler)
     : http.createServer(handler);
@@ -76,7 +78,7 @@ async function start(env = process.env, opts = {}) {
   forwarding.start();
   if (lake.configured()) log('info', `Streaming records to object storage every ${cfg.lake.flushSeconds}s: ${lake.location}${cfg.lake.encrypt !== false ? ' (encrypted by the server)' : ' (NOT encrypted: OBS_LAKE_ENCRYPTION=false)'}`);
   const stop = async () => { clearInterval(timer); integrity.stop(); backups.stop(); lake.stop(); forwarding.stop(); await new Promise((r) => server.close(r)); await db.close(); };
-  return { server, port: addr.port, cfg, db, store, deployment, desktopConfigs, profiles, integrity, backups, lake, vault, users, runtime, auth, forwarding, pgConnector, stop };
+  return { server, port: addr.port, cfg, db, store, deployment, desktopConfigs, profiles, integrity, backups, lake, vault, users, runtime, auth, forwarding, pgConnector, configPush, stop };
 }
 
 if (require.main === module) {
