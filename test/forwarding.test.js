@@ -24,7 +24,7 @@ test('forwarding: every destination is off by default, shown as tiles with bundl
   const s = await boot(ENV);
   try {
     const v = await s.admin('GET', '/api/forwarding'); assert.equal(v.status, 200, v.text);
-    assert.deepEqual(v.body.destinations.map((d) => d.id), ['splunk', 'datadog', 'sumo', 'qradar', 'elastic', 'syslog', 'webhook']);
+    assert.deepEqual(v.body.destinations.map((d) => d.id), ['splunk', 'datadog', 'sumo', 'qradar', 'elastic', 'sentinel', 'secops', 'logscale', 'syslog', 'webhook']);
     assert.ok(v.body.destinations.every((d) => d.enabled === false && d.config.includeContent === false));
     for (const d of v.body.destinations) {
       assert.match(d.logo, /^\/logos\/[a-z-]+\.svg$/, 'logo is served by this server, not a third-party site');

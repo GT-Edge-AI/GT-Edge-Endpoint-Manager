@@ -2,6 +2,9 @@
 // Forwarding of the audit trail to SIEM and log-collection tools: Splunk (HTTP Event Collector), Datadog Logs, Sumo Logic
 // (HTTP source), IBM QRadar (syslog over TLS with LEEF 2.0), Elastic (_bulk, ECS), generic syslog (RFC 5424 over TLS,
 // RFC 5425 framing) and a generic HTTPS webhook (HMAC-signed JSON).
+// 0.6.7 (Tom, Dec 8 12:52 AM): the same connectors as GT Edge Desktop, so Microsoft Sentinel (Logs Ingestion API, DCR),
+// Google SecOps (Chronicle ingestion API, unstructured log entries) and CrowdStrike Falcon LogScale (HEC ingest) were added
+// with the Desktop's field names and payload shapes (gt-ai-os-desktop src/lib/forwarders.js).
 //
 // Rules (Tom, Dec 5 2026 10:17 PM):
 //  - configured entirely in the web console, with a Test button per destination; every destination is off by default;
@@ -22,10 +25,15 @@ const { PRODUCT, PRODUCT_ID } = require('./product');
 const { httpErr } = require('./store');
 const pkg = require('../package.json');
 
-const IDS = ['splunk', 'datadog', 'sumo', 'qradar', 'elastic', 'syslog', 'webhook'];
-const TITLES = { splunk: 'Splunk', datadog: 'Datadog', sumo: 'Sumo Logic', qradar: 'IBM QRadar', elastic: 'Elastic', syslog: 'Syslog (RFC 5424, TLS)', webhook: 'Webhook (HTTPS)' };
-const LOGOS = { splunk: '/logos/splunk.svg', datadog: '/logos/datadog.svg', sumo: '/logos/sumologic.svg', qradar: '/logos/ibm-qradar.svg', elastic: '/logos/elastic.svg', syslog: '/logos/syslog.svg', webhook: '/logos/webhook.svg' };
-const SECRET_FIELDS = { splunk: ['token'], datadog: ['apiKey'], sumo: ['url'], qradar: [], elastic: ['apiKey'], syslog: [], webhook: ['authorization', 'signingSecret'] };
+const IDS = ['splunk', 'datadog', 'sumo', 'qradar', 'elastic', 'sentinel', 'secops', 'logscale', 'syslog', 'webhook'];
+const TITLES = { splunk: 'Splunk', datadog: 'Datadog', sumo: 'Sumo Logic', qradar: 'IBM QRadar', elastic: 'Elastic', sentinel: 'Microsoft Sentinel', secops: 'Google SecOps', logscale: 'CrowdStrike Falcon LogScale', syslog: 'Syslog (RFC 5424, TLS)', webhook: 'Webhook (HTTPS)' };
+const LOGOS = { splunk: '/logos/splunk.svg', datadog: '/logos/datadog.svg', sumo: '/logos/sumologic.svg', qradar: '/logos/ibm-qradar.svg', elastic: '/logos/elastic.svg', sentinel: '/logos/microsoft-sentinel.svg', secops: '/logos/google-secops.svg', logscale: '/logos/crowdstrike-logscale.svg', syslog: '/logos/syslog.svg', webhook: '/logos/webhook.svg' };
+const SECRET_FIELDS = { splunk: ['token'], datadog: ['apiKey'], sumo: ['url'], qradar: [], elastic: ['apiKey'], sentinel: ['clientSecret'], secops: ['serviceAccount'], logscale: ['token'], syslog: [], webhook: ['authorization', 'signingSecret'] };
+// Same clouds and scope as the Desktop (forwarders.js AZURE_CLOUDS, SECOPS_SCOPE)
+const AZURE_CLOUDS = { public: { login: 'https://login.microsoftonline.com', scope: 'https://monitor.azure.com//.default' }, usgov: { login: 'https://login.microsoftonline.us', scope: 'https://monitor.azure.us//.default' } };
+const SECOPS_SCOPE = 'https://www.googleapis.com/auth/malachite-ingestion';
+const UUIDISH = /^[0-9a-fA-F-]{8,64}$/;
+const b64url = (b) => Buffer.from(b).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 const DATADOG_SITES = { US1: 'datadoghq.com', US3: 'us3.datadoghq.com', US5: 'us5.datadoghq.com', EU: 'datadoghq.eu', AP1: 'ap1.datadoghq.com', AP2: 'ap2.datadoghq.com', 'US1-FED': 'ddog-gov.com' };
 // What can be sent. "audit" is the server's own audit trail (sign-ins, console changes, key management, verification).
 const CATEGORIES = [
@@ -163,7 +171,7 @@ function createForwarding({ cfg, db, cipher, store, redactor = null, log = () =>
   const defaults = (id) => ({ categories: [...DEFAULT_CATEGORIES], minLevel: 'warn', includeContent: false, tls13: false, caCert: '',
     ...(id === 'datadog' ? { site: 'US1', service: PRODUCT_ID, tags: '' } : {}), ...(id === 'splunk' ? { index: '', sourcetypePrefix: 'gtedge_em' } : {}),
     ...(id === 'elastic' ? { index: 'logs-gtedge_em-default' } : {}), ...(id === 'sumo' ? { sourceCategory: 'gtedge-em/server' } : {}),
-    ...(id === 'qradar' ? { port: 6514, framing: 'newline' } : {}), ...(id === 'syslog' ? { port: 6514, framing: 'octet', facility: 'local0' } : {}) });
+    ...(id === 'qradar' ? { port: 6514, framing: 'newline' } : {}), ...(id === 'sentinel' ? { cloud: 'public', stream: 'Custom-GTEdgeEM_CL' } : {}), ...(id === 'secops' ? { url: 'https://malachiteingestion-pa.googleapis.com', logType: '' } : {}), ...(id === 'syslog' ? { port: 6514, framing: 'octet', facility: 'local0' } : {}) });
   const dest = (r, id) => ({ id, enabled: !!(r && r.enabled), config: { ...defaults(id), ...((r && r.config) || {}) }, secrets: decSecrets(r && r.secrets), cursor: r ? Number(r.cursor_seq) : 0 });
 
   function filterSql(c, p) {
@@ -193,6 +201,23 @@ function createForwarding({ cfg, db, cipher, store, redactor = null, log = () =>
     if (id === 'qradar' || id === 'syslog') { need(hostOk(c.host), 'enter the syslog host name or IP address'); need(Number.isInteger(Number(c.port)) && c.port > 0 && c.port < 65536, 'enter the TLS port (usually 6514)'); need(['octet', 'newline'].includes(c.framing), 'framing must be octet or newline'); }
     if (id === 'syslog') need(c.facility in FACILITIES, 'unknown syslog facility');
     if (id === 'webhook') need(isHttpsUrl(c.url), 'enter the webhook address, starting with https://');
+    if (id === 'logscale') { need(isHttpsUrl(c.url), 'enter the LogScale address, starting with https:// (for example https://cloud.us.humio.com)'); need(s.token, 'enter the LogScale ingest token'); }
+    if (id === 'sentinel') {
+      need(isHttpsUrl(c.url), 'enter the Data Collection Endpoint (logs ingestion) address, https://….ingest.monitor.azure.com');
+      need(AZURE_CLOUDS[c.cloud], 'pick the Azure cloud (public or usgov)');
+      need(UUIDISH.test(c.tenant || '') && UUIDISH.test(c.clientId || ''), 'enter the Entra tenant ID and application (client) ID');
+      need(/^dcr-[0-9a-f]{32}$/i.test(c.dcr || ''), 'enter the DCR immutable ID (dcr-… , 32 hex characters)');
+      need(/^Custom-[A-Za-z0-9_]+$/.test(c.stream || ''), 'enter the stream name from the DCR, like Custom-GTEdgeEM_CL');
+      need(s.clientSecret, 'enter the client secret of the Entra application');
+    }
+    if (id === 'secops') {
+      need(isHttpsUrl(c.url), 'enter the Google SecOps ingestion address, starting with https:// (for example https://malachiteingestion-pa.googleapis.com)');
+      need(UUIDISH.test(c.customerId || ''), 'enter the Google SecOps customer ID (Settings > Profile)');
+      need(/^[A-Z0-9_]{2,64}$/.test(c.logType || ''), 'enter the log type (capitals and underscores, for example a custom log type set up in Google SecOps)');
+      need(s.serviceAccount, 'paste the service account key (JSON)');
+      let j = null; try { j = JSON.parse(s.serviceAccount); } catch (_) { j = null; }
+      need(j && j.client_email && j.private_key, 'paste the service account key as JSON (with client_email and private_key)');
+    }
   }
 
   // ---------- sending ----------
@@ -235,7 +260,51 @@ function createForwarding({ cfg, db, cipher, store, redactor = null, log = () =>
       r = await httpsPost(c.url, body, h, d);
       return check(r);
     }
+    if (id === 'logscale') {   // Desktop shape: HEC ingest, one JSON object per line
+      const body = events.map((ev) => JSON.stringify({ time: (Date.parse(ev.ts) || Date.now()) / 1000, event: ev, sourcetype: 'gtedge_em:' + ev.category, source: PRODUCT_ID, host: ev.deviceId, fields: { log: ev.category, product: PRODUCT } })).join('\n') + '\n';
+      r = await httpsPost(c.url.replace(/\/+$/, '') + '/api/v1/ingest/hec', body, { 'content-type': 'application/json', authorization: 'Bearer ' + s.token }, d);
+      return check(r);
+    }
+    if (id === 'sentinel') {   // Desktop shape: Logs Ingestion API rows with the same columns, so one DCR table fits both
+      const tok = await sentinelToken(d);
+      const rows = events.map((ev) => { const x = ev.data && typeof ev.data === 'object' ? ev.data : {}; const eng = x.model && typeof x.model === 'object' ? x.model.engine : x.engine;
+        return { TimeGenerated: ev.ts || new Date().toISOString(), Computer: ev.deviceId || hostName(), Log: ev.category, Product: PRODUCT, Version: ev.serverVersion, Model: ev.model || '', Engine: eng || '', Host: x.host || '', Status: x.status !== undefined ? Number(x.status) || 0 : null, DurationMs: Number(x.totalMs || x.durationMs || x.ms || 0), TotalTokens: Number(x.totalTokens || 0), Ok: x.ok !== false, Event: ev }; });
+      r = await httpsPost(`${c.url.replace(/\/+$/, '')}/dataCollectionRules/${encodeURIComponent(c.dcr)}/streams/${encodeURIComponent(c.stream)}?api-version=2023-01-01`, JSON.stringify(rows), { 'content-type': 'application/json', authorization: 'Bearer ' + tok }, d);
+      if (r.status === 401) delete tokens[d.id];
+      return check(r);
+    }
+    if (id === 'secops') {   // Desktop shape: unstructuredlogentries:batchCreate
+      const tok = await secopsToken(d);
+      const entries = events.map((ev) => ({ log_text: JSON.stringify(ev), ts_epoch_microseconds: Math.round((Date.parse(ev.ts) || Date.now()) * 1000) }));
+      r = await httpsPost(c.url.replace(/\/+$/, '') + '/v2/unstructuredlogentries:batchCreate', JSON.stringify({ customer_id: c.customerId, log_type: c.logType, entries }), { 'content-type': 'application/json', authorization: 'Bearer ' + tok }, d);
+      if (r.status === 401) delete tokens[d.id];
+      return check(r);
+    }
     throw new Error('unknown destination');
+  }
+  // OAuth access tokens for Sentinel (Entra client credentials) and SecOps (service account JWT), cached in memory only, never stored or logged.
+  const tokens = {};
+  const tokenKey = (d) => crypto.createHash('sha256').update(JSON.stringify([d.config.tenant, d.config.clientId, d.config.cloud, d.secrets.clientSecret || '', d.secrets.serviceAccount || ''])).digest('hex');
+  async function oauth(d, url, form, what) {
+    const r = await httpsPost(url, new URLSearchParams(form).toString(), { 'content-type': 'application/x-www-form-urlencoded' }, d);
+    let j = null; try { j = JSON.parse(r.text); } catch (_) { j = null; }
+    if (r.status < 200 || r.status >= 300 || !j || !j.access_token) throw new Error(`${what} sign-in failed (answered ${r.status}${j && (j.error_description || j.error) ? ': ' + String(j.error_description || j.error).slice(0, 160) : ''})`);
+    tokens[d.id] = { key: tokenKey(d), token: j.access_token, exp: Date.now() + Number(j.expires_in || 3000) * 1000 }; return j.access_token;
+  }
+  const cached = (d) => { const t = tokens[d.id]; return t && t.key === tokenKey(d) && t.exp > Date.now() + 60e3 ? t.token : null; };
+  async function sentinelToken(d) {
+    const t = cached(d); if (t) return t;
+    const cloud = AZURE_CLOUDS[d.config.cloud] || AZURE_CLOUDS.public;
+    const url = (hooks.tokenUrl && hooks.tokenUrl('sentinel')) || `${cloud.login}/${encodeURIComponent(d.config.tenant)}/oauth2/v2.0/token`;
+    return oauth(d, url, { grant_type: 'client_credentials', client_id: d.config.clientId, client_secret: d.secrets.clientSecret, scope: cloud.scope }, 'Entra');
+  }
+  async function secopsToken(d) {
+    const t = cached(d); if (t) return t;
+    let sa; try { sa = JSON.parse(d.secrets.serviceAccount); } catch (_) { throw new Error('the service account key is not valid JSON'); }
+    const aud = sa.token_uri && isHttpsUrl(sa.token_uri) ? sa.token_uri : 'https://oauth2.googleapis.com/token'; const iat = Math.floor(Date.now() / 1000);
+    const unsigned = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' })) + '.' + b64url(JSON.stringify({ iss: sa.client_email, scope: SECOPS_SCOPE, aud, iat, exp: iat + 3600 }));
+    let sig; try { sig = b64url(crypto.createSign('RSA-SHA256').update(unsigned).sign(sa.private_key)); } catch (_) { throw new Error('the service account private key could not sign'); }
+    return oauth(d, aud, { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: unsigned + '.' + sig }, 'Google');
   }
 
   // Deliver the pending records of one destination, batch by batch, advancing the cursor after each accepted batch.
@@ -302,12 +371,12 @@ function createForwarding({ cfg, db, cipher, store, redactor = null, log = () =>
         status: r ? { cursor: Number(r.cursor_seq), backlog: d.enabled ? await backlog(d, head) : 0, sentTotal: Number(r.sent_total), batchesTotal: Number(r.batches_total), lastSuccessAt: r.last_success_at, lastError: r.last_error, lastErrorAt: r.last_error_at,
           failingSince: r.failing_since, failures: r.failures, nextAttemptAt: r.next_attempt_at, lastTest: r.last_test, updatedAt: r.updated_at, updatedBy: r.updated_by } : { cursor: 0, backlog: 0, sentTotal: 0 } });
     }
-    return { available: featureOn, lockedOff: !featureOn, head, categories: CATEGORIES.map(({ id, title }) => ({ id, title })), defaultCategories: DEFAULT_CATEGORIES, levels: LEVELS, datadogSites: Object.keys(DATADOG_SITES), facilities: Object.keys(FACILITIES), destinations: list };
+    return { available: featureOn, lockedOff: !featureOn, head, categories: CATEGORIES.map(({ id, title }) => ({ id, title })), defaultCategories: DEFAULT_CATEGORIES, levels: LEVELS, datadogSites: Object.keys(DATADOG_SITES), facilities: Object.keys(FACILITIES), azureClouds: Object.keys(AZURE_CLOUDS), destinations: list };
   }
   // Merge a console form into the saved destination. Empty secret fields keep the saved value; "clear: [field]" removes one.
   function merge(id, r, b) {
     const d = dest(r, id); const c = { ...d.config }; const s = { ...d.secrets };
-    const textKeys = { splunk: ['url', 'index', 'sourcetypePrefix'], datadog: ['site', 'url', 'service', 'tags'], sumo: ['sourceCategory'], qradar: ['host', 'framing'], elastic: ['url', 'index'], syslog: ['host', 'framing', 'facility'], webhook: ['url'] }[id];
+    const textKeys = { splunk: ['url', 'index', 'sourcetypePrefix'], datadog: ['site', 'url', 'service', 'tags'], sumo: ['sourceCategory'], qradar: ['host', 'framing'], elastic: ['url', 'index'], syslog: ['host', 'framing', 'facility'], webhook: ['url'], logscale: ['url'], sentinel: ['url', 'cloud', 'tenant', 'clientId', 'dcr', 'stream'], secops: ['url', 'customerId', 'logType'] }[id];
     for (const k of textKeys) if (b[k] !== undefined) c[k] = str(b[k], 1000);
     if (b.port !== undefined && (id === 'qradar' || id === 'syslog')) c.port = Number(b.port);
     if (Array.isArray(b.categories)) c.categories = [...new Set(b.categories.filter((x) => CAT_IDS.includes(x)))];

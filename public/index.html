@@ -72,6 +72,7 @@
       <button data-tab="audit">Admin audit log</button>
       <button data-tab="endpoints" class="admin-only">Endpoints</button>
       <button data-tab="keys" class="admin-only">API keys</button>
+      <button data-tab="siem">SIEM connectors</button>
       <button data-tab="integrity">Integrity</button>
       <button data-tab="backups">Backups</button>
       <button data-tab="settings">Settings</button>
@@ -185,6 +186,8 @@
 
     <section id="tab-endpoints" class="hidden"><div id="endpoints"></div></section>
 
+    <section id="tab-siem" class="hidden"><div class="card" id="siem"></div></section>
+
     <section id="tab-integrity" class="hidden">
       <div class="card" id="code-integrity"></div>
       <div class="card">
@@ -220,7 +223,7 @@
         <button data-sub="retention">Retention</button>
         <button data-sub="users" class="admin-only">Users and roles</button>
         <button data-sub="sso" class="admin-only">Single sign-on</button>
-        <button data-sub="forwarding">Log forwarding (SIEM)</button>
+        <button data-sub="forwarding">SIEM connectors</button>
         <button data-sub="setup" class="admin-only">Setup guide</button>
       </nav>
       <div class="card sub" id="settings-deployment"></div>

@@ -67,7 +67,7 @@ new MutationObserver(() => labelTables($('main'))).observe(document.querySelecto
 function show(tab) {
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('main > section').forEach((s) => s.classList.toggle('hidden', s.id !== 'tab-' + tab));
-  ({ overview, metrics: () => metrics(true), web: () => webActivity(webFilter), conversations: () => conversations(true), models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
+  ({ overview, metrics: () => metrics(true), web: () => webActivity(webFilter), conversations: () => conversations(true), models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), siem: () => renderForwarding($('#siem')), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
 }
 
 async function overview() {
@@ -658,6 +658,9 @@ const FWD_HELP = {
   qradar: 'IBM QRadar: syslog over TLS with LEEF 2.0. Add a log source with the TLS Syslog protocol on QRadar (port 6514 by default) and enter its host and port here.',
   elastic: 'Elasticsearch or Elastic Cloud: the Elasticsearch address and an API key with permission to write to the index or data stream. Documents are ECS-shaped; the record id is the document id, so repeats are not duplicated.',
   syslog: 'Any syslog receiver that accepts RFC 5424 over TLS (RFC 5425), such as rsyslog, syslog-ng, Graylog or a SIEM collector. The message is the record as JSON.',
+  sentinel: 'Microsoft Sentinel through the Azure Monitor Logs Ingestion API. Create an Entra app registration with a client secret, a data collection endpoint (DCE) and a data collection rule (DCR) with a custom stream, and give the app the Monitoring Metrics Publisher role on the DCR. Rows use the same columns as GT Edge Desktop (TimeGenerated, Computer, Log, Product, Version, Model, Engine, Host, Status, DurationMs, TotalTokens, Ok, Event), so one table can hold both.',
+  secops: 'Google Security Operations (Chronicle) ingestion API. Paste a service account key (JSON) that may use the Malachite ingestion scope, your customer ID and a log type. Each record arrives as an unstructured log entry (the record as JSON), the same way GT Edge Desktop sends it.',
+  logscale: 'CrowdStrike Falcon LogScale (formerly Humio) HEC ingest. Enter your LogScale address (for example https://cloud.us.humio.com or https://cloud.community.humio.com) and an ingest token for the repository. Same payload as GT Edge Desktop.',
   webhook: 'Any HTTPS endpoint. Each request is a JSON batch with an Idempotency-Key header; with a signing secret the request carries X-GTEdge-EM-Signature: sha256=HMAC(secret, timestamp + "." + body).',
 };
 const FWD_FIELDS = {
@@ -666,6 +669,9 @@ const FWD_FIELDS = {
   sumo: [['url', 'HTTP source address', 'https://endpoint1.collection.sumologic.com/receiver/v1/http/...', 'secret'], ['sourceCategory', 'Source category', 'gtedge-em/server']],
   qradar: [['host', 'QRadar host', 'qradar.example.com'], ['port', 'TLS port', '6514', 'number'], ['framing', 'Framing', '', 'framing']],
   elastic: [['url', 'Elasticsearch address', 'https://my-deployment.es.us-east-1.aws.elastic.cloud'], ['apiKey', 'API key (encoded)', '', 'secret'], ['index', 'Index or data stream', 'logs-gtedge_em-default']],
+  sentinel: [['url', 'Data Collection Endpoint (logs ingestion)', 'https://my-dce-abcd.eastus-1.ingest.monitor.azure.com'], ['cloud', 'Azure cloud', '', 'select:public,usgov'], ['tenant', 'Entra tenant ID', '00000000-0000-0000-0000-000000000000'], ['clientId', 'Application (client) ID', '00000000-0000-0000-0000-000000000000'], ['clientSecret', 'Client secret', '', 'secret'], ['dcr', 'DCR immutable ID', 'dcr-0123456789abcdef0123456789abcdef'], ['stream', 'Stream name', 'Custom-GTEdgeEM_CL']],
+  secops: [['url', 'Ingestion address', 'https://malachiteingestion-pa.googleapis.com'], ['customerId', 'Customer ID', '00000000-0000-0000-0000-000000000000'], ['logType', 'Log type', 'GT_EDGE_EM'], ['serviceAccount', 'Service account key (JSON)', '{"type": "service_account", ...}', 'secretarea']],
+  logscale: [['url', 'LogScale address', 'https://cloud.us.humio.com'], ['token', 'Ingest token', '', 'secret']],
   syslog: [['host', 'Syslog host', 'syslog.example.com'], ['port', 'TLS port', '6514', 'number'], ['framing', 'Framing', '', 'framing'], ['facility', 'Facility', '', 'facility']],
   webhook: [['url', 'Webhook address', 'https://hooks.example.com/gt-edge-em'], ['authorization', 'Authorization header (optional)', 'Bearer ...', 'secret'], ['signingSecret', 'Signing secret (optional)', '', 'secret']],
 };
@@ -677,7 +683,7 @@ function fwdState(d) {
 }
 async function renderForwarding(el) {
   const v = await api('GET', '/api/forwarding'); const admin = me.role === 'admin';
-  el.innerHTML = `<h3>Log forwarding to SIEM and log tools</h3>
+  el.innerHTML = `<h3>SIEM connectors</h3>
     <p class="muted">Pass the audit trail, events, API calls, logs and metrics on to the tools your security team already uses. Every destination is off until you turn it on. Conversation text is never sent unless you opt in for a destination, and redaction is applied first. Delivery is retried until the destination accepts it; each event carries its record id and sequence number so repeats can be recognised.</p>
     ${v.lockedOff ? '<p class="bad">Log forwarding is switched off for this server in the server configuration (OBS_FORWARDING=false).</p>' : ''}
     ${admin ? '' : '<p class="muted small">You can see the status. Only admins can change destinations.</p>'}
@@ -694,6 +700,8 @@ function renderFwdDetail(root, v, d) {
   const el = root.querySelector('#fwd-detail'); const admin = me.role === 'admin'; const c = d.config; const st = d.status; const dis = admin ? '' : 'disabled';
   const input = ([k, label, ph, kind]) => {
     if (kind === 'secret') return `<label class="field">${esc(label)}<input name="${k}" type="password" autocomplete="new-password" placeholder="${d.secretsSet[k] ? 'saved (leave empty to keep it)' : esc(ph || '')}" ${dis}></label>`;
+    if (kind === 'secretarea') return `<label class="field" style="grid-column:1/-1">${esc(label)}<textarea name="${k}" autocomplete="off" spellcheck="false" placeholder="${d.secretsSet[k] ? 'saved (leave empty to keep it)' : esc(ph || '')}" ${dis}></textarea></label>`;
+    if (kind && kind.startsWith('select:')) return `<label class="field">${esc(label)}<select name="${k}" ${dis}>${kind.slice(7).split(',').map((x) => `<option ${x === c[k] ? 'selected' : ''}>${x}</option>`).join('')}</select></label>`;
     if (kind === 'site') return `<label class="field">${esc(label)}<select name="site" ${dis}>${[...v.datadogSites, 'custom'].map((x) => `<option ${x === c.site ? 'selected' : ''}>${x}</option>`).join('')}</select></label>`;
     if (kind === 'framing') return `<label class="field">${esc(label)}<select name="framing" ${dis}><option value="octet" ${c.framing === 'octet' ? 'selected' : ''}>Octet counting (RFC 5425)</option><option value="newline" ${c.framing === 'newline' ? 'selected' : ''}>One message per line</option></select></label>`;
     if (kind === 'facility') return `<label class="field">${esc(label)}<select name="facility" ${dis}>${v.facilities.map((x) => `<option ${x === c.facility ? 'selected' : ''}>${x}</option>`).join('')}</select></label>`;
@@ -727,7 +735,7 @@ function renderFwdDetail(root, v, d) {
   const f = el.querySelector('form');
   const body = () => {
     const b = { enabled: f.enabled.checked, categories: [...f.querySelectorAll('[name=cat]:checked')].map((x) => x.value), minLevel: f.minLevel.value, includeContent: f.includeContent.checked, tls13: f.tls13.checked };
-    for (const [k, , , kind] of FWD_FIELDS[d.id]) { const i = f.elements[k]; if (!i) continue; if (kind === 'secret') { if (i.value) b[k] = i.value; } else b[k] = kind === 'number' ? Number(i.value) : i.value; }
+    for (const [k, , , kind] of FWD_FIELDS[d.id]) { const i = f.elements[k]; if (!i) continue; if (kind === 'secret' || kind === 'secretarea') { if (i.value) b[k] = i.value; } else b[k] = kind === 'number' ? Number(i.value) : i.value; }
     if (f.caCert.value.trim()) b.caCert = f.caCert.value.trim();
     if (f.startFrom) b.startFrom = f.startFrom.value;
     return b;
