@@ -13,7 +13,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 const isPrivate = (a) => isLoopback(a) || /^(::ffff:)?(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a) || /^f[cd]/i.test(a);
 
-function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, deployment = null, profiles = null, integrity = null, pgConnector = null, configPush = null, log = () => {} }) {
+function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, deployment = null, profiles = null, integrity = null, pgConnector = null, configPush = null, logChat = null, log = () => {} }) {
   const started = Date.now();
   const buckets = new Map();   // per-key rate limit: { count, windowStart }
 
@@ -247,6 +247,11 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
   on('POST', '/api/groups', async (req) => { const who = await need(req, 'admin'); return [201, await configPush.saveGroup(null, await readBody(req), who)]; });
   on('PUT', '/api/groups/:id', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await configPush.saveGroup(p.id, await readBody(req), who)]; });
   on('PUT', '/api/assignments', async (req) => { const who = await need(req, 'admin'); return [200, await configPush.setAssignments(await readBody(req), who)]; });
+  // ---- 0.6.7 Ask the logs: admin chatbot over read-only tool queries (never model-written SQL) ----
+  on('GET', '/api/log-chat', async (req) => { await need(req, 'content'); return [200, await logChat.get()]; });
+  on('PUT', '/api/log-chat', async (req) => { const who = await need(req, 'admin'); return [200, await logChat.put(await readBody(req), who)]; });
+  on('POST', '/api/log-chat/test', async (req) => { const who = await need(req, 'admin'); return [200, await logChat.test(await readBody(req), who)]; });
+  on('POST', '/api/log-chat/ask', async (req) => { const who = await need(req, 'content'); return [200, await logChat.ask((await readBody(req)).question, who), { 'cache-control': 'no-store' }]; });
   // ---- 0.6.7 Postgres connector (admin only): read-only roles on the reporting views; the connection string is shown once ----
   const noStore = { 'cache-control': 'no-store' };
   on('GET', '/api/pg-connector', async (req) => { await need(req, 'admin'); return [200, await pgConnector.view()]; });

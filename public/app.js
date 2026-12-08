@@ -67,7 +67,7 @@ new MutationObserver(() => labelTables($('main'))).observe(document.querySelecto
 function show(tab) {
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('main > section').forEach((s) => s.classList.toggle('hidden', s.id !== 'tab-' + tab));
-  ({ overview, metrics: () => metrics(true), web: () => webActivity(webFilter), conversations: () => conversations(true), models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), siem: () => renderForwarding($('#siem')), push: () => renderPush($('#push')), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
+  ({ overview, metrics: () => metrics(true), web: () => webActivity(webFilter), conversations: () => conversations(true), models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), siem: () => renderForwarding($('#siem')), push: () => renderPush($('#push')), ask: () => renderAsk(), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
 }
 
 async function overview() {
@@ -685,6 +685,45 @@ async function renderPgConnector(el) {
   const f = el.querySelector('#pg-new'); if (f) f.addEventListener('submit', async (ev) => { ev.preventDefault(); try { const r = await api('POST', '/api/pg-connector/roles', { name: f.name.value, label: f.label.value }); await renderPgConnector(el); shown(r); } catch (err) { say(el, err.message, true); } });
   el.querySelectorAll('[data-rot]').forEach((b) => b.addEventListener('click', () => busy(b, async () => { if (!confirm(`Rotate the password of ${b.dataset.rot}? The old connection string stops working and open sessions are closed.`)) return; try { const r = await api('POST', `/api/pg-connector/roles/${encodeURIComponent(b.dataset.rot)}/rotate`); await renderPgConnector(el); shown(r); } catch (err) { say(el, err.message, true); } })));
   el.querySelectorAll('[data-rev]').forEach((b) => b.addEventListener('click', () => busy(b, async () => { if (!confirm(`Revoke ${b.dataset.rev}? The role is removed from the database and its sessions are closed.`)) return; try { await api('POST', `/api/pg-connector/roles/${encodeURIComponent(b.dataset.rev)}/revoke`); await renderPgConnector(el); } catch (err) { say(el, err.message, true); } })));
+}
+
+// ---- 0.6.7 Ask the logs: questions answered only from read-only tool queries, with cited rows ----
+let askHistory = [];
+async function renderAsk() {
+  const el = $('#ask'); let v;
+  try { v = await api('GET', '/api/log-chat'); } catch (err) { el.innerHTML = `<h3>Ask the logs</h3><p class="muted">${esc(err.message)}</p>`; return; }
+  el.innerHTML = `<h3>Ask the logs</h3>
+    <p class="muted">Ask questions about this server's records in plain language, for example "Which hosts logged errors yesterday?" or "Who changed their default model this week?". The model can only look things up with fixed read-only queries (never its own SQL); each answer cites the rows it used, and every question and query is in the admin audit log. Conversation text is never given to the model.</p>
+    ${v.provider === 'off' ? `<p class="notice">Ask the logs is off. ${me.role === 'admin' ? 'Choose a model provider below.' : 'An admin can turn it on.'}</p>` : `<p class="notice ${v.provider === 'external' ? 'warn' : ''}"><b>${v.provider === 'external' ? 'External provider' : v.provider === 'lan' ? 'Model on your network' : 'Model on this server'}:</b> ${esc(v.dataNotice)} <span class="muted small">${esc(v.model)} at ${esc(v.baseUrl)}</span></p>`}
+    <div id="ask-log">${askHistory.map(askItem).join('')}</div>
+    <form class="filters" id="ask-form"><input name="q" placeholder="Ask a question about the logs" style="flex:1;min-width:24em" ${v.provider === 'off' ? 'disabled' : ''} required><button class="btn primary" type="submit" ${v.provider === 'off' ? 'disabled' : ''}>Ask</button></form><p class="msg muted"></p>`;
+  el.querySelector('#ask-form').addEventListener('submit', (ev) => { ev.preventDefault(); const f = ev.target; const q = f.q.value.trim(); if (!q) return; busy(f.querySelector('button'), async () => { try { const r = await api('POST', '/api/log-chat/ask', { question: q }); askHistory.push({ q, r }); f.q.value = ''; await renderAsk(); } catch (err) { say(el, err.message, true); } }); });
+  if (me.role === 'admin') renderAskSettings($('#ask-settings'), v);
+}
+function askItem({ q, r }) {
+  return `<div class="ask-item"><p><b>${esc(q)}</b></p><p style="white-space:pre-wrap">${esc(r.answer)}</p>
+    ${r.citations.length ? `<details><summary class="small">${r.citations.length} cited row(s)</summary><table class="small"><tbody>${r.citations.map((c) => `<tr><td><code>${esc(c.id)}</code></td><td>${esc(Object.entries(c).filter(([k, x]) => k !== 'id' && x != null).map(([k, x]) => k + ': ' + x).join(' · '))}</td></tr>`).join('')}</tbody></table></details>` : ''}
+    ${r.unverifiedCitations && r.unverifiedCitations.length ? `<p class="bad small">Not found in the looked-up rows, so not verified: ${r.unverifiedCitations.map(esc).join(', ')}</p>` : ''}
+    ${r.grounded ? '' : '<p class="bad small">The model did not look anything up; do not rely on this answer.</p>'}
+    <p class="muted small">${r.queries.map((x) => `${esc(x.tool)} (${x.error ? 'refused: ' + esc(x.error) : x.rows + ' rows'})`).join(' · ')} · ${esc(r.model)}</p></div>`;
+}
+function renderAskSettings(el, v) {
+  el.innerHTML = `<h3>Ask the logs: model provider</h3>
+    <form id="ask-cfg" class="stack" autocomplete="off">
+      <label><input type="radio" name="provider" value="off" ${v.provider === 'off' ? 'checked' : ''}> Off</label>
+      <label><input type="radio" name="provider" value="external" ${v.provider === 'external' ? 'checked' : ''}> External: any OpenAI-compatible API (OpenAI, Azure OpenAI, Mistral, …). Questions and the rows looked up are sent to that provider.</label>
+      <label><input type="radio" name="provider" value="lan" ${v.provider === 'lan' ? 'checked' : ''}> On your network: Ollama or an OpenAI-compatible server (vLLM, LM Studio, llama.cpp) on a private address. Data stays on your network.</label>
+      <label><input type="radio" name="provider" value="local" ${v.provider === 'local' ? 'checked' : ''}> On this server: a model running here, for example Ollama at http://127.0.0.1:11434. Data stays on this server.</label>
+      <select name="apiStyle"><option value="openai" ${v.apiStyle !== 'ollama' ? 'selected' : ''}>OpenAI-compatible API</option><option value="ollama" ${v.apiStyle === 'ollama' ? 'selected' : ''}>Ollama</option></select>
+      <input name="baseUrl" placeholder="Address, for example https://api.openai.com/v1 or http://192.168.1.20:11434" value="${esc(v.baseUrl || '')}">
+      <span><input name="model" list="ask-models" placeholder="Model" value="${esc(v.model || '')}"><datalist id="ask-models"></datalist> <button class="btn" type="button" data-act="test">Test connection and list models</button></span>
+      <input type="password" name="apiKey" placeholder="${v.hasKey ? 'API key saved (' + esc(v.key) + '); type to replace' : 'API key (external only)'}" autocomplete="new-password">
+      <input name="dailyLimit" type="number" min="1" placeholder="Questions per person per day (blank = no limit)" value="${esc(v.dailyLimit || '')}">
+      <button class="btn primary" type="submit">Save</button></form><p class="msg muted"></p>
+    <p class="muted small">The key is encrypted on this server, never shown again and never logged. Each question may run up to ${v.limits.steps} lookups of at most ${v.limits.rowsPerQuery} rows each (${v.limits.rowsPerQuestion} rows in total).</p>`;
+  const f = el.querySelector('#ask-cfg'); const body = () => ({ provider: f.provider.value, apiStyle: f.apiStyle.value, baseUrl: f.baseUrl.value, model: f.model.value, ...(f.apiKey.value ? { apiKey: f.apiKey.value } : {}), dailyLimit: f.dailyLimit.value || null });
+  el.querySelector('[data-act=test]').addEventListener('click', (ev) => busy(ev.target, async () => { try { const r = await api('POST', '/api/log-chat/test', body()); el.querySelector('#ask-models').innerHTML = r.models.map((m) => `<option value="${esc(m)}">`).join(''); say(el, `Connected. ${r.models.length} model(s) available${r.models.length ? ': ' + r.models.slice(0, 8).join(', ') : ''}.`); } catch (err) { say(el, err.message, true); } }));
+  f.addEventListener('submit', (ev) => { ev.preventDefault(); busy(f.querySelector('[type=submit]'), async () => { try { await api('PUT', '/api/log-chat', body()); await renderAsk(); } catch (err) { say(el, err.message, true); } }); });
 }
 
 // ---- 0.6.7 config push: inference endpoints, agent templates and provider keys, delivered to hosts on check-in ----
