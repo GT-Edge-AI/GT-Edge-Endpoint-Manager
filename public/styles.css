@@ -167,3 +167,10 @@ tr.conv-row { position:relative; }
 tr.conv-row:hover .row-grip::after, .row-grip:focus-visible::after, tr.resizing .row-grip::after { opacity:1; background:var(--accent-bg); }
 .row-grip:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
 @media (max-width:640px) { #conv-table, #records-table { table-layout:auto; } #conv-table th, #records-table th { width:auto !important; } .row-grip { height:14px; bottom:-7px; } }
+
+/* 0.6.7: stacked forms (Config push templates, Ask the logs settings) and the Ask the logs answers */
+.stack { display: flex; flex-direction: column; gap: 8px; align-items: stretch; max-width: 980px; margin: 8px 0; }
+.stack > label { display: block; line-height: 1.4; }
+.stack > button { align-self: flex-start; }
+.ask-item { border-bottom: 1px solid var(--border, #e3e6ea); padding: 6px 0 10px; margin-bottom: 8px; }
+.ask-item p { margin: 4px 0; }
