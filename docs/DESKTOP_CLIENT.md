@@ -59,8 +59,8 @@ The Desktop sender uses **`userPrompt`** and **`modelResponse`**. The server acc
 
 - **Device id:** the existing per-installation `deviceId`.
 - **Batching:** in-memory queue; flush every 15 seconds or at 2,000 items; gzip body; flush on quit (best effort, 3 seconds).
-- **Offline:** up to 20,000 items (oldest metrics and informational logs dropped first, audit records last); retry with back-off from 5 seconds doubling to 10 minutes. Every item carries a UUID `id`; the server de-duplicates resends.
-- **Errors:** `401` or `403` stop transmission and show a banner ("The server no longer accepts this key"); `400` discards the batch; `413` halves the batch; `429`, `5xx` and network errors back off.
+- **Offline:** up to 1,000,000 items (raised from 20,000 in 0.6.6; oldest metrics and informational logs dropped first, audit records last); retry with back-off from 5 seconds doubling to 10 minutes. After a long outage the client sends the backlog oldest first, in batches of up to 2,000, one after the other (not in parallel), and waits for each answer. A full 1,000,000 item backlog is 500 batches; the server writes about 15,000 items per second (measured, test/backlog.test.js), so it takes a few minutes at most. If the answer is `429`, wait for the `Retry-After` header (seconds) before the next batch, and never less than the back-off; `retryAfterSeconds` in the body says the same. Keep the queue on disk, not only in memory, when it grows past a few thousand items. Every item carries a UUID `id`; the server de-duplicates resends.
+- **Errors:** `401` or `403` stop transmission and show a banner ("The server no longer accepts this key"); `400` discards the batch; `413` halves the batch; `429` waits for `Retry-After` (server busy or rate limit), `5xx` and network errors back off.
 - **Server settings that ignore categories:** the administrator may configure the server to ignore metrics, API calls or logs. The response reports them under `ignored`; the client need not react.
 
 ## Using the reference client

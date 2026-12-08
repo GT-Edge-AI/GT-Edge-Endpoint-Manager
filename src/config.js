@@ -131,7 +131,8 @@ function loadConfig(rawEnv = process.env) {
     tlsCert: env.OBS_TLS_CERT || '',                           // optional: serve HTTPS directly
     tlsKey: env.OBS_TLS_KEY || '',
     corsOrigin: env.OBS_CORS_ORIGIN || '',
-    rateLimitPerMin: num(env.OBS_RATE_LIMIT_PER_MIN, 600),     // ingest requests per API key per minute
+    rateLimitPerMin: num(env.OBS_RATE_LIMIT_PER_MIN, 600),     // ingest requests per API key per minute (a 1,000,000 item backlog is 500 batches of 2,000)
+    maxIngestInflight: num(env.OBS_MAX_INGEST_INFLIGHT, 8),    // 0.6.6: batches written at once; more get 429 with Retry-After
     logLevel: env.OBS_LOG_LEVEL || 'info',
   };
   if (!['off', 'pii', 'custom'].includes(cfg.redaction)) throw new Error('OBS_REDACTION must be off, pii or custom');

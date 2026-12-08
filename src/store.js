@@ -146,6 +146,17 @@ function normalizeConversation(base, item, clientId, ctx) {
 }
 function stripQuery(u) { const i = u.search(/[?#]/); return i < 0 ? u : u.slice(0, i) + (u[i] === '?' ? '?[stripped]' : ''); }
 const numOr = (x, d) => (typeof x === 'number' && isFinite(x) && x >= 0 ? Math.round(x * 10) / 10 : d);
+// 0.6.6: the offline backlog a Desktop reports (docs/PROTOCOL.md, HOST_TELEMETRY_CONTRACT.md). Only what was reported is kept; nothing is estimated.
+function backlogFrom(body, dev, now) {
+  const src = [dev && dev.backlog, body && body.telemetry && body.telemetry.backlog, body && body.backlog].find((v) => v && typeof v === 'object'); if (!src) return null;
+  const pick = (...k) => { for (const n of k) if (src[n] != null) return src[n]; return undefined; };
+  const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? undefined : Number(v));
+  const count = num(pick('count', 'backlog_count', 'backlogCount')); if (count === undefined) return null;
+  const rate = num(pick('drainRateEps', 'drain_rate_eps')); const growing = pick('growing') === true || pick('growing') === 'true';
+  const etaRaw = pick('etaSeconds', 'backlog_eta_seconds', 'backlogEtaSeconds'); const eta = growing ? null : (num(etaRaw) === undefined ? null : Math.round(num(etaRaw)));
+  const t = pick('ts'); const ts = t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : new Date(now).toISOString();
+  return { ts, count: Math.round(count), drainRateEps: rate === undefined ? null : Math.round(rate * 100) / 100, etaSeconds: count === 0 ? null : eta, growing: count === 0 ? false : growing, receivedAt: new Date(now).toISOString() };
+}
 function systemSummary(s) {
   const parts = [];
   if (s.os) parts.push([s.os.name || s.os.platform, s.os.version || s.os.release].filter(Boolean).join(' '));
@@ -224,6 +235,7 @@ function createStore(db, cipher, cfg, redactor) {
     // bind key to device on first use + upsert device row
     const app = dev.app || {};
     const lastSystem = recs.filter((r) => r.type === 'system').sort((a, b) => a.ts.localeCompare(b.ts)).pop();
+    const backlog = backlogFrom(body, dev, now);
     await db.tx(async (t) => {
       if (!key.device_id) {
         const taken = await t.get('SELECT key_id FROM devices WHERE id = $1', [deviceId]);
@@ -233,14 +245,14 @@ function createStore(db, cipher, cfg, redactor) {
         if (!r.changes) { const k2 = await t.get('SELECT device_id FROM api_keys WHERE id = $1', [key.id]); if (k2.device_id !== deviceId) throw httpErr(403, 'this API key belongs to another device'); }
         key.device_id = deviceId;
       }
-      await t.run(`INSERT INTO devices (id, key_id, name, hostname, platform, arch, os, app_name, app_version, edition, last_ip, system)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+      await t.run(`INSERT INTO devices (id, key_id, name, hostname, platform, arch, os, app_name, app_version, edition, last_ip, system, backlog)
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
                    ON CONFLICT (id) DO UPDATE SET key_id = EXCLUDED.key_id, name = COALESCE(EXCLUDED.name, devices.name), hostname = COALESCE(EXCLUDED.hostname, devices.hostname),
                      platform = COALESCE(EXCLUDED.platform, devices.platform), arch = COALESCE(EXCLUDED.arch, devices.arch), os = COALESCE(EXCLUDED.os, devices.os),
                      app_name = COALESCE(EXCLUDED.app_name, devices.app_name), app_version = COALESCE(EXCLUDED.app_version, devices.app_version), edition = COALESCE(EXCLUDED.edition, devices.edition),
-                     last_seen = now(), last_ip = EXCLUDED.last_ip, system = COALESCE(EXCLUDED.system, devices.system)`,
+                     last_seen = now(), last_ip = EXCLUDED.last_ip, system = COALESCE(EXCLUDED.system, devices.system), backlog = COALESCE(EXCLUDED.backlog, devices.backlog)`,
         [deviceId, key.id, str(dev.name, 120), str(dev.hostname, 255), str(dev.platform, 40), str(dev.arch, 40), str(dev.os, 120), str(app.name, 80), str(app.version, 40), str(app.edition, 40), ip,
-          lastSystem ? enc(JSON.stringify({ ts: lastSystem.ts, ...lastSystem.payload })) : null]);
+          lastSystem ? enc(JSON.stringify({ ts: lastSystem.ts, ...lastSystem.payload })) : null, backlog ? JSON.stringify(backlog) : null]);
       await t.run('UPDATE api_keys SET last_used_at = now(), last_ip = $1 WHERE id = $2', [ip, key.id]);
     });
     const res = await append(recs);

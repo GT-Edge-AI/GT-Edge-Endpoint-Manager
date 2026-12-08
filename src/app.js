@@ -54,7 +54,7 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
     const now = Date.now(); const b = buckets.get(keyId) || { count: 0, start: now };
     if (now - b.start > 60e3) { b.count = 0; b.start = now; }
     b.count++; buckets.set(keyId, b);
-    if (b.count > cfg.rateLimitPerMin) throw httpErr(429, 'too many requests for this API key; slow down and retry');
+    if (b.count > cfg.rateLimitPerMin) { const e = httpErr(429, 'too many requests for this API key; slow down and retry'); e.retryAfter = Math.max(1, Math.ceil((b.start + 60e3 - now) / 1000)); throw e; }
   }
   async function deviceKey(req) {
     const h = req.headers.authorization || '';
@@ -120,7 +120,13 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
   for (const m of ['PUT', 'PATCH', 'DELETE']) on(m, '/api/deployment', async (req) => { await need(req, 'admin'); throw httpErr(409, 'the deployment country can never be changed; changing country means reinstalling with a fresh database'); });
 
   // ---- device (Desktop app) API ----
-  on('POST', '/v1/ingest', async (req) => { const key = await deviceKey(req); const body = await readBody(req); const r = await store.ingest(key, body, clientIp(req));
+  // 0.6.6: a Desktop that was offline can flush a backlog of up to 1,000,000 items (500 batches of 2,000). Each batch is one transaction on the record chain, so at most
+  // cfg.maxIngestInflight batches are worked on at once; the rest are told to come back (429 with Retry-After), which the Desktop back-off honours, instead of piling up in memory.
+  let ingestInflight = 0;
+  on('POST', '/v1/ingest', async (req) => { const key = await deviceKey(req);
+    if (ingestInflight >= cfg.maxIngestInflight) { const e = httpErr(429, 'the server is busy writing other batches; retry shortly'); e.retryAfter = 2; throw e; }
+    ingestInflight++; let body; let r;
+    try { body = await readBody(req); r = await store.ingest(key, body, clientIp(req)); } finally { ingestInflight--; }
     // 0.6.5: every answer tells Desktop the server's integrity state (stop sending when "tampered") and its profile version
     r.serverIntegrity = integrity ? integrity.publicState() : 'unknown';
     if (profiles) { const p = await db.get('SELECT p.version FROM api_keys k JOIN endpoint_profiles p ON p.id = k.profile_id WHERE k.id = $1 AND p.archived_at IS NULL', [key.id]); r.profileVersion = p ? p.version : null; }
@@ -259,7 +265,7 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
     } catch (e) {
       const status = e.status || 500;
       if (status >= 500) log('error', `${req.method} ${url.pathname}: ${e.stack || e.message}`);
-      if (!res.headersSent) send(res, status, { ok: false, error: status >= 500 && !e.expose ? 'server error' : e.message });
+      if (!res.headersSent) send(res, status, { ok: false, error: status >= 500 && !e.expose ? 'server error' : e.message, ...(e.retryAfter ? { retryAfterSeconds: e.retryAfter } : {}) }, e.retryAfter ? { 'retry-after': String(e.retryAfter) } : {});
       else res.end();
     }
   };

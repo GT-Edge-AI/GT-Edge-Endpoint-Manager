@@ -179,6 +179,16 @@ $('#backup-form').addEventListener('submit', async (e) => { e.preventDefault(); 
 $('#backup-test').addEventListener('click', async () => { const m = $('#backup-msg'); m.textContent = 'Testing…'; try { await api('POST', '/api/backups/test'); m.textContent = 'Connection works: wrote, read and deleted a test object.'; } catch (err) { m.textContent = err.message; } });
 $('#backup-run').addEventListener('click', async () => { const m = $('#backup-msg'); m.textContent = 'Backing up…'; try { const r = await api('POST', '/api/backups/run'); m.textContent = `Done: ${r.object} (${bytes(r.size)}).`; backups(); } catch (err) { m.textContent = err.message; backups().catch(() => {}); } });
 
+// 0.6.6: what the host reported about its unsent queue: clear, clearing in about N minutes, growing, or not draining
+const backlogText = (b) => {
+  if (!b || b.count == null) return '<span class="muted">n/a</span>';
+  const n = Number(b.count).toLocaleString(); const age = b.receivedAt ? Date.now() - new Date(b.receivedAt).getTime() : 0;
+  const stale = age > 5 * 60e3 ? `<div class="muted small">last reported ${esc(ago(b.receivedAt))}</div>` : '';
+  if (!b.count) return '<span class="pill ok">Clear</span>' + stale;
+  const eta = (sec) => sec < 90 ? 'under 2 min' : sec < 5400 ? `~${Math.round(sec / 60)} min` : sec < 172800 ? `~${Math.round(sec / 3600)} h` : `~${Math.round(sec / 86400)} days`;
+  const t = b.growing ? '<span class="pill warn">growing</span>' : b.etaSeconds != null ? `clearing in ${esc(eta(b.etaSeconds))}` : '<span class="pill warn">not draining</span>';
+  return `Backlog ${esc(n)} events, ${t}${stale}`;
+};
 async function devices() {
   const { devices: ds } = await api('GET', '/api/devices');
   $('#device-filter').innerHTML = '<option value="">All devices</option>' + ds.map((d) => `<option value="${esc(d.id)}">${esc(d.name || d.hostname || d.id)}</option>`).join('');
@@ -186,8 +196,8 @@ async function devices() {
     const s = d.system || {}; const eng = s.engines ? Object.entries(s.engines).map(([k, v]) => `<span class="pill ${v && v.running ? 'ok' : ''}">${esc(k)} ${v && v.running ? 'up' : 'down'}</span>`).join(' ') : '';
     const mem = s.memory && s.memory.total ? Math.round((s.memory.used / s.memory.total) * 100) + '%' : '';
     return `<tr class="click" data-id="${esc(d.id)}"><td><b>${esc(d.name || d.hostname || d.id)}</b><div class="muted small">${esc(d.id)}</div></td><td>${esc(d.app_name || '')} ${esc(d.app_version || '')}</td><td>${esc(d.os || (s.os && [s.os.name, s.os.version].join(' ')) || d.platform || '')}</td><td>${eng}</td>
-      <td>${[s.cpu && s.cpu.usage != null ? Math.round(s.cpu.usage) + '%' : '', mem].filter(Boolean).join(' / ')}</td><td>${d.errors_24h ? `<span class="pill error">${d.errors_24h}</span>` : '0'}</td><td title="${esc(when(d.last_seen))}">${esc(ago(d.last_seen))}</td><td>${d.key_revoked_at ? '<span class="pill bad">revoked</span>' : esc(d.key_name || '')}</td></tr>`;
-  }).join('') || '<tr><td colspan="8" class="muted">No devices yet. Issue an API key and enter it in GT Edge Desktop.</td></tr>';
+      <td>${[s.cpu && s.cpu.usage != null ? Math.round(s.cpu.usage) + '%' : '', mem].filter(Boolean).join(' / ')}</td><td>${backlogText(d.backlog)}</td><td>${d.errors_24h ? `<span class="pill error">${d.errors_24h}</span>` : '0'}</td><td title="${esc(when(d.last_seen))}">${esc(ago(d.last_seen))}</td><td>${d.key_revoked_at ? '<span class="pill bad">revoked</span>' : esc(d.key_name || '')}</td></tr>`;
+  }).join('') || '<tr><td colspan="9" class="muted">No devices yet. Issue an API key and enter it in GT Edge Desktop.</td></tr>';
   $$('#devices-table tr.click').forEach((tr) => tr.addEventListener('click', () => deviceDetail(tr.dataset.id)));
 }
 async function deviceDetail(id) {
@@ -195,6 +205,7 @@ async function deviceDetail(id) {
   const el = $('#device-detail'); el.classList.remove('hidden');
   el.innerHTML = `<h3>${esc(d.name || d.hostname || d.id)}</h3><div class="kv">
     <span class="muted">Device id</span><span><code>${esc(d.id)}</code></span><span class="muted">App</span><span>${esc(d.app_name || '')} ${esc(d.app_version || '')} ${esc(d.edition || '')}</span>
+    <span class="muted">Offline backlog</span><span>${backlogText(d.backlog)}${d.backlog && d.backlog.drainRateEps != null ? ` <span class="muted small">(drain ${esc(String(d.backlog.drainRateEps))} events/s)</span>` : ''}</span>
     <span class="muted">CPU</span><span>${esc(s.cpu ? `${s.cpu.model || ''} · ${s.cpu.cores || '?'} cores · ${s.cpu.usage != null ? Math.round(s.cpu.usage) + '%' : ''}` : '')}</span>
     <span class="muted">Memory</span><span>${s.memory ? esc(bytes(s.memory.used) + ' of ' + bytes(s.memory.total)) : ''}</span>
     <span class="muted">GPUs</span><span>${esc((s.gpus || []).map((g) => `${g.name}${g.util != null ? ' ' + g.util + '%' : ''}`).join(', '))}</span>

@@ -12,7 +12,8 @@ Schema 2 is the current version. Schema 1 request bodies (including those sent b
 | TLS | HTTPS with **TLS 1.3 as the minimum version**. Clients must refuse TLS 1.2 and earlier. Plain HTTP receives `426`. |
 | Authentication | `Authorization: Bearer gtobs_...` (one API key per Desktop installation, issued in the web console). `X-API-Key` is also accepted. |
 | Body | JSON, `Content-Type: application/json`, optional `Content-Encoding: gzip`. Default limits: 5 MB and 5,000 items per request (configurable). |
-| Rate | 600 requests per key per minute by default; `429` beyond that. |
+| Rate | 600 requests per key per minute by default (`OBS_RATE_LIMIT_PER_MIN`; a 1,000,000 item backlog is 500 batches of 2,000, so one key can flush it within a minute); `429` beyond that, with a `Retry-After` header (seconds). |
+| Backpressure | At most 8 batches are written at the same time (`OBS_MAX_INGEST_INFLIGHT`); more get `429` with `Retry-After: 2`, and the Desktop sends the batch again after the wait. A resent batch is safe: items are de-duplicated by `id`. |
 
 ## Request body
 
@@ -124,9 +125,10 @@ Invalid items are rejected individually; valid items in the same request are sto
 | 400 | Body invalid | Discard the batch, log locally |
 | 401 | Key missing, unknown or revoked | Stop sending, inform the user |
 | 403 | Key belongs to another device | Stop sending, inform the user |
-| 413 | Too large | Split the batch |
+| 413 | Too large (over the body or item limit) | Split the batch (halve it) |
 | 426 | Not HTTPS | Correct the address |
-| 429, 5xx, network error | Temporary | Keep the batch, back off (5 s doubling to 10 min) |
+| 429 | Rate limit or server busy | Keep the batch, wait for `Retry-After` seconds (body: `retryAfterSeconds`), then continue |
+| 5xx, network error | Temporary | Keep the batch, back off (5 s doubling to 10 min) |
 
 ## Connection test
 
@@ -149,3 +151,7 @@ hash = sha256_hex( prev_hash + "\n" + canonical([seq, id, device_id, type, ts, r
 ## Console view of conversations (0.6.6)
 
 The Conversations screen has a Prompt and a Response column, shows the response in the opened thread, searches prompt and response text, and the CSV export has plain `prompt` and `response` columns (the text is also still inside `data`). A turn sent with no response is stored as such and shown as "none recorded". The Conversations and Records screens refresh every 10 seconds (indicator and pause toggle).
+
+## Offline backlog report (0.6.6)
+
+Optional, in the `device` block of any push (an empty heartbeat push is fine): `"backlog": { "ts", "count", "drainRateEps", "etaSeconds", "growing" }` (aliases `backlog_count`, `drain_rate_eps`, `backlog_eta_seconds`; also accepted as `telemetry.backlog`). `etaSeconds` is `null` when the host is not draining or the backlog is growing (`growing: true`). The server keeps the latest report per host and shows it on the Devices screen; send the metrics `backlog_count`, `drain_rate_eps` and `backlog_eta_seconds` as well for history.

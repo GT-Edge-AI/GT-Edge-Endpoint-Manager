@@ -6,12 +6,16 @@
 <title>GT Edge Endpoint Manager</title>
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/styles.css">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/brand/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="/brand/favicon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
 </head>
 <body>
 <div class="theme-toggle theme-float" id="theme-float"></div>
 <div id="login" class="login hidden">
   <div class="card login-card">
+    <div class="login-logo"><img src="/brand/gtedge-logo-login.png" srcset="/brand/gtedge-logo-login.png 1x, /brand/gtedge-logo-login@2x.png 2x" alt="GT Edge AI" width="260" height="73"></div>
     <h1>GT Edge Endpoint Manager</h1>
     <p class="muted">Central, tamper-evident audit trail for GT Edge Desktop apps.</p>
     <a id="sso-btn" class="btn primary wide hidden" href="/auth/oidc/start">Sign in</a>
@@ -55,7 +59,7 @@
 
 <div id="app" class="hidden">
   <header id="app-header">
-    <div class="brand" data-product-brand>GT Edge <b>Endpoint Manager</b></div>
+    <div class="brand"><span class="logo-tile"><img src="/brand/gtedge-logo-header.png" srcset="/brand/gtedge-logo-header.png 1x, /brand/gtedge-logo-header@2x.png 2x" alt="GT Edge AI" width="110" height="30"></span><span data-product-brand>Endpoint Manager</span></div>
     <button id="nav-toggle" class="btn nav-toggle" type="button" aria-expanded="false" aria-controls="tabs">Menu</button>
     <nav id="tabs" aria-label="Sections">
       <button data-tab="overview" class="active">Overview</button>
@@ -110,7 +114,7 @@
     </section>
 
     <section id="tab-devices" class="hidden">
-      <div class="card"><table id="devices-table"><thead><tr><th>Device</th><th>App</th><th>OS</th><th>Engines</th><th>CPU / RAM</th><th>Errors 24h</th><th>Last seen</th><th>Key</th></tr></thead><tbody></tbody></table></div>
+      <div class="card"><table id="devices-table"><thead><tr><th>Device</th><th>App</th><th>OS</th><th>Engines</th><th>CPU / RAM</th><th>Backlog</th><th>Errors 24h</th><th>Last seen</th><th>Key</th></tr></thead><tbody></tbody></table></div>
       <div id="device-detail" class="card hidden"></div>
     </section>
 
