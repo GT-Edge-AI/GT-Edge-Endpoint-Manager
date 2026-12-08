@@ -118,13 +118,54 @@ function prependRows(tbody, html) {
   if (y > 0) window.scrollTo(0, y + (document.documentElement.scrollHeight - before));
 }
 
-const respPreview = (d) => d.contentHidden ? '<span class="muted">content hidden for your role</span>' : d.response == null ? '<span class="muted">none recorded</span>' : d.response === '' ? '<span class="muted">(empty)</span>' : esc(String(d.response).slice(0, 140));
-const convRow = (x) => { const d = x.data || {}; return `<tr class="click" data-seq="${esc(x.seq)}" data-c="${esc(x.conversation_id)}"><td>${x.seq}</td><td>${esc(when(x.ts))}</td><td>${esc(x.actor || '')}</td><td>${esc(x.device_id)}</td><td><b>${esc(x.model || '')}</b></td><td>${esc(x.provider || '')}</td><td class="muted small">${esc(x.conversation_id || '')}</td><td class="msg">${d.contentHidden ? '<span class="muted">content hidden for your role</span>' : esc(firstText(d).slice(0, 140))}</td><td class="msg turn-resp">${respPreview(d)}</td></tr>`; };
+// 0.6.6.1 (Tom 12:45 AM): compact rows. Prompt and response are cut to two lines; the drag bar on a row's bottom edge (mouse, touch, keyboard) shows more, double-click toggles full / compact.
+const CELL_MAX = 20000;   // characters kept in a table cell; the opened record always has the full text
+const respText = (d) => d.contentHidden ? null : d.response == null ? '<span class="muted">none recorded</span>' : d.response === '' ? '<span class="muted">(empty)</span>' : esc(String(d.response).slice(0, CELL_MAX));
+const shortId = (id, n = 10) => { id = String(id || ''); return id.length > n + 2 ? `<span class="trunc" title="${esc(id)}">${esc(id.slice(0, n))}&hellip;</span>` : esc(id); };
+// the Desktop fills a missing user with "device:<device id>": then the User column says "(this device)" instead of repeating the id
+const userCell = (x) => { const a = x.actor || ''; if (!a || a === 'device:' + x.device_id) return '<span class="muted" title="no signed-in user reported; the device id is in the Device column">(device)</span>'; return `<span class="trunc" title="${esc(a)}">${esc(a)}</span>`; };
+const rowHeights = new Map();   // seq -> px chosen with the drag bar, kept while the page is open (auto-refresh keeps it)
+const convRow = (x) => { const d = x.data || {}; const hidden = '<span class="muted">content hidden for your role</span>';
+  return `<tr class="click conv-row" data-seq="${esc(x.seq)}" data-c="${esc(x.conversation_id)}"><td>${x.seq}</td><td class="nowrap">${esc(when(x.ts))}</td><td>${userCell(x)}</td><td>${shortId(x.device_id)}</td><td><b>${esc(x.model || '')}</b></td><td>${esc(x.provider || '')}</td><td class="muted small">${shortId(x.conversation_id, 8)}</td>`
+    + `<td class="msg"><div class="clamp">${d.contentHidden ? hidden : esc(firstText(d).slice(0, CELL_MAX))}</div></td><td class="msg turn-resp"><div class="clamp">${d.contentHidden ? hidden : respText(d)}</div>`
+    + `<div class="row-grip" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Row height for #${esc(x.seq)}: drag or use the Up and Down arrows to see more, Enter to switch full or compact" title="Drag to see more. Double-click: full or compact"></div></td></tr>`; };
+function applyRowHeight(tr) {
+  const h = rowHeights.get(tr.dataset.seq); const cells = tr.querySelectorAll('.clamp');
+  cells.forEach((c) => { if (h == null) { c.classList.remove('open'); c.style.maxHeight = ''; } else { c.classList.add('open'); c.style.maxHeight = h + 'px'; } });
+  const g = tr.querySelector('.row-grip'); if (g) g.setAttribute('aria-valuenow', String(h == null ? 0 : h));
+}
+const fullHeight = (tr) => Math.max(...[...tr.querySelectorAll('.clamp')].map((c) => { const o = c.style.maxHeight; c.style.maxHeight = 'none'; const v = c.scrollHeight; c.style.maxHeight = o; return v; }));
+const compactHeight = (tr) => { const c = tr.querySelector('.clamp'); return c ? parseFloat(getComputedStyle(c).lineHeight) * 2 || 40 : 40; };
+function setRowHeight(tr, h) {
+  const full = fullHeight(tr); const min = compactHeight(tr);
+  if (h == null || h <= min + 1) rowHeights.delete(tr.dataset.seq); else rowHeights.set(tr.dataset.seq, Math.round(Math.min(h, full)));
+  applyRowHeight(tr);
+}
+function wireGrip(tr) {
+  const g = tr.querySelector('.row-grip'); if (!g || g.dataset.wired) return; g.dataset.wired = '1';
+  const stop = (e) => { e.stopPropagation(); };
+  g.addEventListener('click', stop);
+  g.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation(); g.setPointerCapture(e.pointerId); tr.classList.add('resizing');
+    const y0 = e.clientY; const h0 = rowHeights.get(tr.dataset.seq) ?? compactHeight(tr);
+    const move = (ev) => setRowHeight(tr, h0 + (ev.clientY - y0));
+    const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); tr.classList.remove('resizing'); };
+    g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+  });
+  g.addEventListener('dblclick', (e) => { e.stopPropagation(); setRowHeight(tr, rowHeights.has(tr.dataset.seq) ? null : fullHeight(tr)); });
+  g.addEventListener('keydown', (e) => {
+    const cur = rowHeights.get(tr.dataset.seq) ?? compactHeight(tr);
+    if (e.key === 'ArrowDown') { e.preventDefault(); setRowHeight(tr, cur + 40); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setRowHeight(tr, cur - 40); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setRowHeight(tr, rowHeights.has(tr.dataset.seq) ? null : fullHeight(tr)); }
+    else if (e.key === 'Home') { e.preventDefault(); setRowHeight(tr, null); } else if (e.key === 'End') { e.preventDefault(); setRowHeight(tr, fullHeight(tr)); }
+  });
+}
 let convApplied = {}; let convTop = 0;
 function convFilter() { const f = Object.fromEntries(new FormData($('#conv-filters')).entries()); for (const k of ['since', 'until']) if (f[k]) f[k] = new Date(f[k]).toISOString(); return Object.fromEntries(Object.entries(f).filter(([, v]) => v)); }
 $('#conv-filters').addEventListener('submit', (e) => { e.preventDefault(); conversations(true).catch((err) => alert(err.message)); });
 $('#conv-export').addEventListener('click', () => { const q = new URLSearchParams({ ...convFilter(), type: 'conversation', format: 'csv' }); location.href = '/api/export?' + q; });
-const wireConvRows = (root) => root.querySelectorAll('tr.click').forEach((tr) => { tr.onclick = () => convDetail(tr.dataset.c); });
+const wireConvRows = (root) => root.querySelectorAll('tr.click').forEach((tr) => { tr.onclick = () => convDetail(tr.dataset.c); wireGrip(tr); applyRowHeight(tr); });
 // apply = true: run the filters now on the form (Search button, opening the tab); otherwise reload with the filters already applied
 async function conversations(apply = true) {
   if (apply) convApplied = convFilter();
@@ -285,7 +326,7 @@ $('#filters').addEventListener('submit', (e) => { e.preventDefault(); lastFilter
 $$('[data-export]').forEach((b) => b.addEventListener('click', () => { const q = new URLSearchParams({ ...filterFromForm(), format: b.dataset.export }); location.href = '/api/export?' + q; }));
 $('#more').addEventListener('click', () => records(lastFilter, true));
 const levelCell = (r) => (r.level ? `<span class="pill ${esc(r.level)}">${esc(r.level)}</span>` : esc(r.kind || ''));
-const recRows = (x) => `<tr class="click" title="Click for details"><td>${x.seq}</td><td>${esc(when(x.ts))}</td><td>${esc(x.device_id)}</td><td>${esc(x.type)}</td><td>${levelCell(x)}</td><td>${esc(x.name || '')}</td><td class="msg">${esc(x.message || (x.value != null ? x.value + (x.data && x.data.unit ? ' ' + x.data.unit : '') : ''))}</td></tr>
+const recRows = (x) => `<tr class="click" title="Click for details"><td>${x.seq}</td><td class="nowrap">${esc(when(x.ts))}</td><td>${shortId(x.device_id)}</td><td>${esc(x.type)}</td><td>${levelCell(x)}</td><td>${esc(x.name || '')}</td><td class="msg"><div class="clamp">${esc(x.message || (x.value != null ? x.value + (x.data && x.data.unit ? ' ' + x.data.unit : '') : ''))}</div></td></tr>
     <tr class="hidden"><td></td><td colspan="6"><pre>${esc(JSON.stringify({ ...x.data, _hash: x.hash, _prev_hash: x.prev_hash, _received_at: x.received_at }, null, 2))}</pre></td></tr>`;
 let recTop = 0;
 const wireRecRows = () => $$('#records-table tr.click').forEach((tr) => { tr.onclick = () => { tr.nextElementSibling.classList.toggle('hidden'); $('#rec-auto').dispatchEvent(new Event('repaint')); }; });

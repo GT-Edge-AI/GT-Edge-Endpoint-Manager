@@ -151,3 +151,19 @@ fieldset { border:1px solid var(--line); border-radius:10px; margin:12px 0; padd
 table.breakdown td { padding:4px 6px; } table.breakdown .bar-cell { width:50%; } .hbar { display:block; height:10px; border-radius:5px; background:var(--accent-bg); }
 /* 0.6.7: hardware columns in the connected-hosts table */
 #devices-table td code { white-space:nowrap; } #devices-table td:nth-child(8), #devices-table td:nth-child(9) { white-space:nowrap; }
+/* 0.6.6.1: compact conversation and record rows (Tom 12:45 AM). Prompt and response get most of the width and two lines; the drag bar shows more. */
+#conv-table, #records-table { table-layout:fixed; }
+#conv-table th, #conv-table td, #records-table th, #records-table td { padding:4px 6px; }
+#conv-table th:nth-child(1) { width:52px; } #conv-table th:nth-child(2) { width:172px; } #conv-table th:nth-child(3) { width:9%; } #conv-table th:nth-child(4) { width:96px; }
+#conv-table th:nth-child(5) { width:10%; } #conv-table th:nth-child(6) { width:70px; } #conv-table th:nth-child(7) { width:84px; }
+#records-table th:nth-child(1) { width:56px; } #records-table th:nth-child(2) { width:172px; } #records-table th:nth-child(3) { width:96px; } #records-table th:nth-child(4) { width:90px; } #records-table th:nth-child(5) { width:110px; } #records-table th:nth-child(6) { width:14%; }
+.nowrap { white-space:nowrap; } .trunc { display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
+#conv-table td, #records-table td { overflow:hidden; } #conv-table td.msg, #records-table td.msg { max-width:none; overflow-wrap:anywhere; }
+.clamp { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; line-height:1.4; }
+.clamp.open { display:block; -webkit-line-clamp:unset; line-clamp:none; overflow:hidden; white-space:pre-wrap; }
+tr.conv-row { position:relative; }
+.row-grip { position:absolute; left:0; right:0; bottom:-3px; height:7px; cursor:row-resize; z-index:1; touch-action:none; border-radius:3px; }
+.row-grip::after { content:""; position:absolute; left:50%; bottom:2px; width:36px; height:3px; margin-left:-18px; border-radius:2px; background:var(--line); opacity:0; transition:opacity .15s; }
+tr.conv-row:hover .row-grip::after, .row-grip:focus-visible::after, tr.resizing .row-grip::after { opacity:1; background:var(--accent-bg); }
+.row-grip:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
+@media (max-width:640px) { #conv-table, #records-table { table-layout:auto; } #conv-table th, #records-table th { width:auto !important; } .row-grip { height:14px; bottom:-7px; } }
