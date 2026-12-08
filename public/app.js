@@ -586,7 +586,7 @@ async function settingsTab(sub) {
   $$('#settings-nav button').forEach((b) => b.classList.toggle('active', b.dataset.sub === sub));
   $$('#tab-settings .sub').forEach((el) => el.classList.toggle('hidden', el.id !== 'settings-' + sub));
   const el = $('#settings-' + sub);
-  const fn = { storage: renderStorage, streaming: renderStreaming, encryption: renderEncryption, retention: renderRetention, users: renderUsers, sso: renderSso, forwarding: renderForwarding, setup: renderSetupGuide, deployment: renderDeployment }[sub];
+  const fn = { storage: renderStorage, streaming: renderStreaming, encryption: renderEncryption, retention: renderRetention, users: renderUsers, sso: renderSso, forwarding: renderForwarding, pgconnector: renderPgConnector, setup: renderSetupGuide, deployment: renderDeployment }[sub];
   try { await fn(el); } catch (err) { el.innerHTML = `<p class="bad">${esc(err.message)}</p>`; }
 }
 
@@ -662,6 +662,29 @@ async function renderEncryption(el) {
   el.querySelector('[data-act=save]').addEventListener('click', (ev) => busy(ev.target, async () => { try { await api('PUT', '/api/encryption/settings', { autoRotateDays: Number(el.querySelector('[name=autoRotateDays]').value) }); await renderEncryption(el); say(el, 'Saved.'); } catch (err) { say(el, err.message, true); } }));
   el.querySelector('[data-act=rotate]').addEventListener('click', (ev) => { if (!confirm('Create a new storage key for new archive files? Existing files keep their key.')) return; busy(ev.target, async () => { try { const r = await api('POST', '/api/encryption/rotate'); await renderEncryption(el); say(el, `New storage key ${r.to} is in use.`); } catch (err) { say(el, err.message, true); } }); });
   el.querySelector('[data-act=rewrap]').addEventListener('click', (ev) => busy(ev.target, async () => { try { const r = await api('POST', '/api/encryption/rewrap'); await renderEncryption(el); say(el, `${r.rewrapped} storage keys are now protected by master key ${r.masterKeyId}.`); } catch (err) { say(el, err.message, true); } }));
+}
+
+// ---- 0.6.7: Postgres connector for BI and reporting tools (docs/POSTGRES_CONNECTOR.md) ----
+async function renderPgConnector(el) {
+  const v = await api('GET', '/api/pg-connector'); const e = v.exposed || {};
+  el.innerHTML = `<h3>Postgres connector</h3>
+    <p class="muted">Lets reporting tools such as Power BI, Tableau, Metabase, Grafana or Excel read this server's data with SQL, through read-only database roles. Each role can only read the curated reporting views below. It can never read sign-in, API key, settings or other secret tables, and it can't change anything. Off until you turn it on.</p>
+    <div class="kv"><span class="muted">State</span><span>${v.enabled ? '<span class="pill ok">On</span>' : '<span class="pill">Off</span>'}${v.enabledBy ? ` <span class="muted small">by ${esc(v.enabledBy)} ${esc(when(v.enabledAt))}</span>` : ''}</span>
+      <span class="muted">Reachable at</span><span>${e.port ? `<code>${esc(e.host || location.hostname)}:${esc(String(e.port))}</code> (TLS 1.3, SCRAM-SHA-256${e.allowList ? ', from ' + esc(e.allowList) + ' only' : ''})` : 'Not reachable from outside this server yet. To open it, run on the server: <code>sudo ./install-gt-edge-endpoint-manager.sh --postgres-connector</code>'}</span>
+      <span class="muted">Views</span><span>${v.views.map((x) => `<code>${esc(x)}</code>`).join(' ')}</span></div>
+    ${v.canManageRoles ? '' : '<p class="bad">The database user of this server cannot create roles, so the connector cannot be used here.</p>'}
+    <p><button class="btn ${v.enabled ? '' : 'primary'}" data-act="toggle" type="button">${v.enabled ? 'Turn off (locks every role at once)' : 'Turn on'}</button> <span class="msg muted"></span></p>
+    ${v.enabled ? `<form class="filters" id="pg-new"><input name="name" placeholder="Role name, for example powerbi_finance" required pattern="[a-z][a-z0-9_]{2,40}"><input name="label" placeholder="What it's for (optional)"><button class="btn primary" type="submit">Create read-only role</button></form>` : ''}
+    <div id="pg-shown" class="notice hidden"></div>
+    <table><thead><tr><th>Role</th><th>For</th><th>Created</th><th>Password last changed</th><th>Status</th><th></th></tr></thead><tbody>${v.roles.map((r) => `<tr><td><code>${esc(r.role_name)}</code></td><td>${esc(r.label)}</td><td>${esc(when(r.created_at))} <span class="muted small">${esc(r.created_by)}</span></td><td>${esc(when(r.rotated_at || r.created_at))}</td>
+      <td>${r.revoked_at ? `<span class="pill bad">revoked</span> <span class="muted small">${esc(when(r.revoked_at))}</span>` : r.can_login ? '<span class="pill ok">active</span>' : '<span class="pill">locked (connector off)</span>'}</td>
+      <td>${r.revoked_at ? '' : `<button class="btn small" data-rot="${esc(r.role_name)}" type="button">Rotate password</button> <button class="btn small danger" data-rev="${esc(r.role_name)}" type="button">Revoke</button>`}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No roles yet.</td></tr>'}</tbody></table>
+    <p class="muted small">Prompts, responses and other record contents are encrypted by this server, so they are not in the views. Every change here is written to the admin audit log; passwords never are.</p>`;
+  const shown = (r) => { const b = el.querySelector('#pg-shown'); b.classList.remove('hidden'); b.innerHTML = `<b>Copy this connection string now. It is shown only once.</b><br><code class="big" style="word-break:break-all">${esc(r.connectionString)}</code><p class="muted small">Use sslmode=verify-full with the database CA certificate from the server (certs/db/ca.crt). If it is lost, rotate the password to get a new one.</p>`; };
+  el.querySelector('[data-act=toggle]').addEventListener('click', (ev) => busy(ev.target, async () => { if (v.enabled && !confirm('Turn off the Postgres connector? Every connector role is locked at once and open sessions are closed.')) return; try { await api('PUT', '/api/pg-connector', { enabled: !v.enabled }); await renderPgConnector(el); } catch (err) { say(el, err.message, true); } }));
+  const f = el.querySelector('#pg-new'); if (f) f.addEventListener('submit', async (ev) => { ev.preventDefault(); try { const r = await api('POST', '/api/pg-connector/roles', { name: f.name.value, label: f.label.value }); await renderPgConnector(el); shown(r); } catch (err) { say(el, err.message, true); } });
+  el.querySelectorAll('[data-rot]').forEach((b) => b.addEventListener('click', () => busy(b, async () => { if (!confirm(`Rotate the password of ${b.dataset.rot}? The old connection string stops working and open sessions are closed.`)) return; try { const r = await api('POST', `/api/pg-connector/roles/${encodeURIComponent(b.dataset.rot)}/rotate`); await renderPgConnector(el); shown(r); } catch (err) { say(el, err.message, true); } })));
+  el.querySelectorAll('[data-rev]').forEach((b) => b.addEventListener('click', () => busy(b, async () => { if (!confirm(`Revoke ${b.dataset.rev}? The role is removed from the database and its sessions are closed.`)) return; try { await api('POST', `/api/pg-connector/roles/${encodeURIComponent(b.dataset.rev)}/revoke`); await renderPgConnector(el); } catch (err) { say(el, err.message, true); } })));
 }
 
 // ---- log forwarding to SIEM / log-collection tools ----

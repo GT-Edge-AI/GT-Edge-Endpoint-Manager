@@ -41,6 +41,8 @@
 #                             sudo ./install-gt-edge-endpoint-manager.sh --add-user <email> <admin|auditor|security> [name]
 #                             sudo ./install-gt-edge-endpoint-manager.sh --desktop-config ["label"] [days] [--require-send]  encrypted, signed config file for GT Edge Desktop (--require-send: conversations must be sent, send settings locked)
 #                             sudo ./install-gt-edge-endpoint-manager.sh --configure-sso                 Google Workspace (or other OpenID Connect) sign-in
+#                             sudo ./install-gt-edge-endpoint-manager.sh --postgres-connector [off]      0.6.7: publish PostgreSQL for reporting tools (TLS 1.3, SCRAM, optional
+#                                 source-IP allow list; reads OBS_PG_CONNECTOR_PORT, OBS_PG_CONNECTOR_HOST, OBS_PG_CONNECTOR_ALLOW). Roles are made in the console.
 #   Super admin at install:   OBS_ADMIN_EMAIL (default admin@gt-edge-em.local)
 #   macOS: Docker Desktop, OrbStack or Colima (OBS_MAC_DOCKER=colima|orbstack|docker-desktop installs one with Homebrew)
 #   Admin command on the host after install:  sudo gt-edge-em <command>   (for example: sudo gt-edge-em deployment)
@@ -128,6 +130,7 @@ parse_args() {
       --validate-and-reset-admin) ACTION=validate-admin; [[ "${2:-}" != "" && "${2:-}" != -* ]] && { ACTION_ARGS=("$2"); shift; } ;;
       --reset-admin) ACTION=reset-admin; [[ "${2:-}" != "" && "${2:-}" != -* ]] && { ACTION_ARGS=("$2"); shift; } ;;
       --configure-sso) ACTION=configure-sso ;;
+      --postgres-connector) ACTION=pg-connector; [[ "${2:-}" == off || "${2:-}" == on ]] && { ACTION_ARGS=("$2"); shift; } ;;
       --desktop-config) ACTION=desktop-config; while [[ "${2:-}" != "" && "${2:-}" != -* && ${#ACTION_ARGS[@]} -lt 2 ]]; do ACTION_ARGS+=("$2"); shift; done ;;
       --add-user) ACTION=add-user; while [[ "${2:-}" != "" && "${2:-}" != -* && ${#ACTION_ARGS[@]} -lt 3 ]]; do ACTION_ARGS+=("$2"); shift; done ;;
       *) die "Unknown option: $1 (see --help)" ;;
@@ -1214,13 +1217,13 @@ existing_menu() {
   echo "  2) Upgrade (keeps all data and settings; also moves GT Log Server from /opt/gt-log)"
   echo "  3) Nuclear wipe (backup first, then removes everything here and installs clean)"
   echo "  4) Validate the installation and generate a new super admin password"
-  echo "  5) Other: add a user, Desktop config file, Google Workspace sign-in"
+  echo "  5) Other: add a user, Desktop config file, Google Workspace sign-in, Postgres connector"
   echo "  6) Quit"
   ask "Choose" ""
   case "$REPLY" in
     1) ACTION=new-install ;; 2) ACTION=upgrade ;; 3) ACTION=wipe ;; 4) ACTION=validate-admin ;;
-    5) echo "  1) Add a user   2) Create a Desktop config file   3) Set up Google Workspace sign-in   4) Back"; ask "Choose" "4"
-       case "$REPLY" in 1) ACTION=add-user ;; 2) ACTION=desktop-config ;; 3) ACTION=configure-sso ;; *) existing_menu ;; esac ;;
+    5) echo "  1) Add a user   2) Create a Desktop config file   3) Set up Google Workspace sign-in   4) Postgres connector for reporting tools   5) Back"; ask "Choose" "5"
+       case "$REPLY" in 1) ACTION=add-user ;; 2) ACTION=desktop-config ;; 3) ACTION=configure-sso ;; 4) ACTION=pg-connector ;; *) existing_menu ;; esac ;;
     6|q|Q) exit 0 ;; *) die "Nothing chosen. Nothing was changed." ;;
   esac
 }
@@ -1468,7 +1471,74 @@ run_action() {
     add-user) add_user_cli ;;
     desktop-config) desktop_config_cli ;;
     configure-sso) configure_sso ;;
+    pg-connector) pg_connector_cli ;;
   esac
+}
+
+# 0.6.7 (Tom, Dec 8 12:49 AM): Postgres connector. Publishes the database port for reporting tools: TLS 1.3 only (as for the
+# app), SCRAM-SHA-256 passwords, and connector roles (members of gtem_reporting) only from the allowed source networks. The
+# server's own database user is accepted only from the container network (samenet). Off until run; "off" removes it again.
+# Read-only roles are created in the console (Settings, Postgres connector), which also has to be turned on there.
+pg_env_set() { local k="$1" v="$2" env="$INSTALL_DIR/.env"; sed -i.tmp "/^$k=/d" "$env" && rm -f "$env.tmp"; [[ -n "$v" ]] && echo "$k=$v" >> "$env"; return 0; }
+pg_compose_files() {   # current COMPOSE_FILE without the connector file, then optionally with it
+  local cur; cur=$(sed -n 's/^COMPOSE_FILE=//p' "$INSTALL_DIR/.env" | tail -1); cur="${cur:-docker-compose.yml}"
+  cur=$(tr ':' '\n' <<<"$cur" | grep -vx 'docker-compose.pgconnector.yml' | paste -sd: -)
+  [[ "${1:-}" == add ]] && cur="$cur:docker-compose.pgconnector.yml"; echo "$cur"
+}
+pg_connector_cli() {
+  local dir="$INSTALL_DIR/pgconnector" port host allow c hba lines="" d="$INSTALL_DIR/certs/db" san
+  if [[ "${ACTION_ARGS[0]:-}" == off ]]; then
+    pg_env_set COMPOSE_FILE "$(pg_compose_files)"; pg_env_set OBS_PG_CONNECTOR_PORT ""; pg_env_set OBS_PG_CONNECTOR_HOST ""; pg_env_set OBS_PG_CONNECTOR_ALLOW ""
+    rm -f "$INSTALL_DIR/docker-compose.pgconnector.yml"; rm -rf "$dir"
+    dc up -d db app >/dev/null 2>&1 || die "Could not restart the services; see: docker compose logs db app"
+    ok "Postgres connector closed: the database port is no longer published"; return 0
+  fi
+  echo ""; info "Postgres connector for reporting tools (Power BI, Tableau, Metabase, Grafana, Excel)"
+  echo "  Reporting tools connect straight to PostgreSQL with TLS 1.3 and a read-only role you create in the console."
+  [[ "$MODE" == cloudflare ]] && echo "  Note: the Cloudflare tunnel carries the web console only. Reporting tools reach the database at this server's own IP or LAN name."
+  port="${OBS_PG_CONNECTOR_PORT:-}"; if [[ -z "$port" ]]; then if is_interactive; then ask "Port for reporting tools" "5432"; port="$REPLY"; else port=5432; fi; fi
+  [[ "$port" =~ ^[0-9]+$ && $port -ge 1024 && $port -le 65535 ]] || die "The port must be a number from 1024 to 65535"
+  [[ "$port" == "$PORT" ]] && die "Port $port is the web console's port; choose another"
+  host="${OBS_PG_CONNECTOR_HOST:-}"; if [[ -z "$host" ]]; then local guess; guess=$( { hostname -I 2>/dev/null || ipconfig getifaddr en0 2>/dev/null; } | awk '{print $1}'); if is_interactive; then ask "Address reporting tools use for this server (IP or DNS name)" "$guess"; host="$REPLY"; else host="$guess"; fi; fi
+  [[ "$host" =~ ^[A-Za-z0-9.:-]{1,253}$ ]] || die "Not an IP address or DNS name: $host"
+  allow="${OBS_PG_CONNECTOR_ALLOW-unset}"; if [[ "$allow" == unset ]]; then allow=""; if is_interactive; then ask "Allowed source IPs or networks, comma separated (for example 10.0.0.0/8,203.0.113.7/32; empty = any)" ""; allow="$REPLY"; fi; fi
+  allow=$(tr -d ' ' <<<"$allow")
+  for c in ${allow//,/ }; do [[ "$c" =~ ^[0-9.]+/[0-9]{1,2}$ || "$c" =~ ^[0-9A-Fa-f:]+/[0-9]{1,3}$ ]] || die "Not a network in CIDR form: $c (for one address use /32)"; lines+="hostssl obs +gtem_reporting $c scram-sha-256"$'\n'; done
+  [[ -n "$lines" ]] || lines="hostssl obs +gtem_reporting 0.0.0.0/0 scram-sha-256"$'\n'"hostssl obs +gtem_reporting ::/0 scram-sha-256"$'\n'
+  mkdir -p "$dir"; chmod 755 "$dir"; hba="$dir/pg_hba.conf"
+  { echo "# GT Edge Endpoint Manager: PostgreSQL client authentication with the Postgres connector (written by the installer $INSTALLER_VERSION)."
+    echo "local   all   all                 trust"
+    echo "host    all   all   127.0.0.1/32  scram-sha-256"
+    echo "# the server itself, on the container network only"
+    echo "hostssl obs   obs   samenet       scram-sha-256"
+    echo "# read-only connector roles (members of gtem_reporting), TLS only, from the allowed networks"
+    printf '%s' "$lines"
+    echo "# everything else is refused"
+    echo "host    all   all   0.0.0.0/0     reject"
+    echo "host    all   all   ::/0          reject"; } > "$hba"; chmod 644 "$hba"
+  # the database certificate must name the address reporting tools use, so sslmode=verify-full works; same CA as before
+  if [[ -s "$INSTALL_DIR/secrets/db-ca.key" ]] && ! openssl x509 -in "$d/server.crt" -noout -ext subjectAltName 2>/dev/null | grep -q "$host"; then
+    if [[ "$host" =~ ^[0-9.]+$ || "$host" == *:* ]]; then san="DNS:db,IP:$host"; else san="DNS:db,DNS:$host"; fi
+    openssl req -new -key "$d/server.key" -subj "/CN=db" -out "$d/server.csr" 2>/dev/null
+    printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\n' "$san" > "$d/ext.cnf"
+    openssl x509 -req -in "$d/server.csr" -CA "$d/ca.crt" -CAkey "$INSTALL_DIR/secrets/db-ca.key" -CAcreateserial -days 3650 -extfile "$d/ext.cnf" -out "$d/server.crt" 2>/dev/null || die "Could not renew the database certificate"
+    rm -f "$d/server.csr" "$d/ext.cnf" "$d/ca.srl"; chmod 644 "$d/server.crt"; ok "Database certificate now also names $host"
+  fi
+  cat > "$INSTALL_DIR/docker-compose.pgconnector.yml" <<YML
+# 0.6.7 Postgres connector, added by install-gt-edge-endpoint-manager.sh --postgres-connector (remove with: --postgres-connector off)
+services:
+  db:
+    ports:
+      - "\${OBS_PG_CONNECTOR_PORT:-5432}:5432"
+    volumes:
+      - ./pgconnector/pg_hba.conf:/etc/gt-edge-em/pg_hba.conf:ro
+YML
+  pg_env_set COMPOSE_FILE "$(pg_compose_files add)"; pg_env_set OBS_PG_CONNECTOR_PORT "$port"; pg_env_set OBS_PG_CONNECTOR_HOST "$host"; pg_env_set OBS_PG_CONNECTOR_ALLOW "$allow"
+  dc up -d db app >/dev/null 2>&1 || die "Could not restart the services; see: docker compose logs db app"
+  ok "PostgreSQL is reachable for reporting tools at $host:$port (TLS 1.3, SCRAM-SHA-256${allow:+, from $allow only})"
+  echo "  Next: in the web console, Settings, Postgres connector: turn it on and create a read-only role. Its connection string is shown once."
+  echo "  Reporting tools need the database CA certificate for sslmode=verify-full: $d/ca.crt"
+  echo "  Open TCP port $port in this server's firewall for the allowed networks only. To close it again: sudo ./install-gt-edge-endpoint-manager.sh --postgres-connector off"
 }
 
 # macOS: Homebrew tools first on PATH, and the Docker user's home, for every action
