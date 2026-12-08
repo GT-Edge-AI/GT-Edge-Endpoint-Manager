@@ -163,6 +163,29 @@ function normalizeConversation(base, item, clientId, ctx) {
 }
 function stripQuery(u) { const i = u.search(/[?#]/); return i < 0 ? u : u.slice(0, i) + (u[i] === '?' ? '?[stripped]' : ''); }
 const numOr = (x, d) => (typeof x === 'number' && isFinite(x) && x >= 0 ? Math.round(x * 10) / 10 : d);
+// 0.6.7: host inventory and telemetry (HOST_TELEMETRY_CONTRACT.md). Only reported values are kept, with limits; nothing is filled in.
+const pos = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? undefined : Number(v));
+const pct = (v) => { const n = pos(v); return n === undefined || n > 100 ? undefined : Math.round(n * 10) / 10; };
+const temp = (v) => { if (v == null || v === '' || !Number.isFinite(Number(v))) return undefined; const n = Number(v); return n < -40 || n > 150 ? undefined : Math.round(n * 10) / 10; };
+const tsOf = (t, now) => (t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : new Date(now).toISOString());
+const clean = (o) => JSON.parse(JSON.stringify(o));
+function inventoryFrom(body, now) {
+  const i = [body.host_inventory, body.hostInventory, body.inventory].find((v) => v && typeof v === 'object' && !Array.isArray(v)); if (!i) return null;
+  const o = clean({ ts: tsOf(i.ts, now), make: str(i.make || i.manufacturer, 200) || undefined, model: str(i.model, 200) || undefined, modelId: str(i.modelId, 200) || undefined, serial: str(i.serial || i.serialNumber, 200) || undefined,
+    cpuModel: str(i.cpuModel, 200) || undefined, cpuCores: pos(i.cpuCores), memoryTotalBytes: pos(i.memoryTotalBytes), os: str(i.os, 200) || undefined, arch: str(i.arch, 40) || undefined,
+    gpus: Array.isArray(i.gpus) ? i.gpus.slice(0, 16).map((g) => ({ name: str(g && g.name, 200) || undefined, memoryBytes: pos(g && g.memoryBytes) })) : undefined });
+  return Object.keys(o).length > 1 ? o : null;
+}
+function telemetryFrom(body, now) {
+  const t = [body.telemetry, body.hostTelemetry, body.host_telemetry].find((v) => v && typeof v === 'object' && !Array.isArray(v)); if (!t) return null;
+  const o = clean({ ts: tsOf(t.ts, now),
+    cpu: t.cpu ? { usagePercent: pct(t.cpu.usagePercent ?? t.cpu.usage) } : undefined,
+    memory: t.memory ? { totalBytes: pos(t.memory.totalBytes ?? t.memory.total), usedBytes: pos(t.memory.usedBytes ?? t.memory.used) } : undefined,
+    disks: Array.isArray(t.disks) ? t.disks.slice(0, 50).map((d) => ({ path: str(d && (d.path || d.mount), 200) || undefined, totalBytes: pos(d && (d.totalBytes ?? d.total)), usedBytes: pos(d && (d.usedBytes ?? d.used ?? (d.total != null && d.free != null ? d.total - d.free : undefined))) })) : undefined,
+    temperatures: Array.isArray(t.temperatures) ? t.temperatures.slice(0, 64).map((x) => ({ label: str(x && x.label, 200) || undefined, celsius: temp(x && (x.celsius ?? x.c)) })).filter((x) => x.celsius !== undefined) : undefined,
+    gpus: Array.isArray(t.gpus) ? t.gpus.slice(0, 16).map((g) => ({ name: str(g && g.name, 200) || undefined, usagePercent: pct(g && g.usagePercent), temperatureC: temp(g && g.temperatureC) })) : undefined });
+  return Object.keys(o).length > 1 ? o : null;
+}
 // 0.6.6: the offline backlog a Desktop reports (docs/PROTOCOL.md, HOST_TELEMETRY_CONTRACT.md). Only what was reported is kept; nothing is estimated.
 function backlogFrom(body, dev, now) {
   const src = [dev && dev.backlog, body && body.telemetry && body.telemetry.backlog, body && body.backlog].find((v) => v && typeof v === 'object'); if (!src) return null;
@@ -252,7 +275,7 @@ function createStore(db, cipher, cfg, redactor) {
     // bind key to device on first use + upsert device row
     const app = dev.app || {};
     const lastSystem = recs.filter((r) => r.type === 'system').sort((a, b) => a.ts.localeCompare(b.ts)).pop();
-    const backlog = backlogFrom(body, dev, now);
+    const backlog = backlogFrom(body, dev, now); const inventory = inventoryFrom(body, now); const telemetry = telemetryFrom(body, now);
     await db.tx(async (t) => {
       if (!key.device_id) {
         const taken = await t.get('SELECT key_id FROM devices WHERE id = $1', [deviceId]);
@@ -262,17 +285,18 @@ function createStore(db, cipher, cfg, redactor) {
         if (!r.changes) { const k2 = await t.get('SELECT device_id FROM api_keys WHERE id = $1', [key.id]); if (k2.device_id !== deviceId) throw httpErr(403, 'this API key belongs to another device'); }
         key.device_id = deviceId;
       }
-      await t.run(`INSERT INTO devices (id, key_id, name, hostname, platform, arch, os, app_name, app_version, edition, last_ip, system, backlog)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+      await t.run(`INSERT INTO devices (id, key_id, name, hostname, platform, arch, os, app_name, app_version, edition, last_ip, system, backlog, inventory, telemetry)
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
                    ON CONFLICT (id) DO UPDATE SET key_id = EXCLUDED.key_id, name = COALESCE(EXCLUDED.name, devices.name), hostname = COALESCE(EXCLUDED.hostname, devices.hostname),
                      platform = COALESCE(EXCLUDED.platform, devices.platform), arch = COALESCE(EXCLUDED.arch, devices.arch), os = COALESCE(EXCLUDED.os, devices.os),
                      app_name = COALESCE(EXCLUDED.app_name, devices.app_name), app_version = COALESCE(EXCLUDED.app_version, devices.app_version), edition = COALESCE(EXCLUDED.edition, devices.edition),
-                     last_seen = now(), last_ip = EXCLUDED.last_ip, system = COALESCE(EXCLUDED.system, devices.system), backlog = COALESCE(EXCLUDED.backlog, devices.backlog)`,
+                     last_seen = now(), last_ip = EXCLUDED.last_ip, system = COALESCE(EXCLUDED.system, devices.system), backlog = COALESCE(EXCLUDED.backlog, devices.backlog), inventory = COALESCE(EXCLUDED.inventory, devices.inventory), telemetry = COALESCE(EXCLUDED.telemetry, devices.telemetry)`,
         [deviceId, key.id, str(dev.name, 120), str(dev.hostname, 255), str(dev.platform, 40), str(dev.arch, 40), str(dev.os, 120), str(app.name, 80), str(app.version, 40), str(app.edition, 40), ip,
-          lastSystem ? enc(JSON.stringify({ ts: lastSystem.ts, ...lastSystem.payload })) : null, backlog ? JSON.stringify(backlog) : null]);
+          lastSystem ? enc(JSON.stringify({ ts: lastSystem.ts, ...lastSystem.payload })) : null, backlog ? JSON.stringify(backlog) : null, inventory ? enc(JSON.stringify(inventory)) : null, telemetry ? JSON.stringify(telemetry) : null]);
       await t.run('UPDATE api_keys SET last_used_at = now(), last_ip = $1 WHERE id = $2', [ip, key.id]);
     });
     const res = await append(recs);
+    accepted.hostInventory = inventory ? 1 : 0; accepted.telemetry = telemetry ? 1 : 0;
     return { ok: true, accepted, stored: res.inserted, duplicates: res.duplicates, rejected, ignored, chainHead: res.rows.length ? { seq: res.rows[res.rows.length - 1].seq } : undefined };
   }
 
@@ -479,7 +503,7 @@ function createStore(db, cipher, cfg, redactor) {
     const rows = await db.all(`SELECT d.*, k.name AS key_name, k.revoked_at AS key_revoked_at,
         (SELECT count(*) FROM records r WHERE r.device_id = d.id AND r.type = 'log' AND r.level IN ('error','fatal') AND r.ts > now() - interval '1 day') AS errors_24h
       FROM devices d LEFT JOIN api_keys k ON k.id = d.key_id ORDER BY d.last_seen DESC`);
-    return rows.map((d) => ({ ...d, errors_24h: Number(d.errors_24h), system: d.system ? safeJson(dec(d.system)) : null }));
+    return rows.map((d) => ({ ...d, errors_24h: Number(d.errors_24h), system: d.system ? safeJson(dec(d.system)) : null, inventory: d.inventory ? safeJson(dec(d.inventory)) : null }));
   }
   async function device(id) {
     const d = (await devices()).find((x) => x.id === id); if (!d) throw httpErr(404, 'no such device');

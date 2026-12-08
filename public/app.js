@@ -230,15 +230,28 @@ const backlogText = (b) => {
   const t = b.growing ? '<span class="pill warn">growing</span>' : b.etaSeconds != null ? `clearing in ${esc(eta(b.etaSeconds))}` : '<span class="pill warn">not draining</span>';
   return `Backlog ${esc(n)} events, ${t}${stale}`;
 };
+// 0.6.7: host hardware from host_inventory and telemetry (HOST_TELEMETRY_CONTRACT.md); the older system snapshot is the fallback for CPU, RAM and disks. n/a when not reported.
+const NA = '<span class="muted">n/a</span>';
+const hostHw = (d) => {
+  const inv = d.inventory || {}; const t = d.telemetry || {}; const s = d.system || {};
+  const cpu = t.cpu && t.cpu.usagePercent != null ? t.cpu.usagePercent : s.cpu && s.cpu.usage != null ? s.cpu.usage : null;
+  const mt = t.memory && t.memory.totalBytes ? t.memory : s.memory && s.memory.total ? { totalBytes: s.memory.total, usedBytes: s.memory.used } : null;
+  const disks = (t.disks && t.disks.length ? t.disks : (s.disks || []).map((x) => ({ path: x.path, totalBytes: x.total, usedBytes: x.total != null && x.free != null ? x.total - x.free : undefined }))).filter((x) => x.totalBytes && x.usedBytes != null);
+  const temps = (t.temperatures || []).filter((x) => x.celsius != null);
+  return { inv, t, cpu, mt, disks, temps };
+};
+const makeModel = (h) => (h.inv.make || h.inv.model ? `${esc([h.inv.make, h.inv.model].filter(Boolean).join(' '))}${h.inv.modelId ? `<div class="muted small">${esc(h.inv.modelId)}</div>` : ''}` : NA);
+const tempCell = (h) => { if (!h.temps.length) return NA; const hot = h.temps.reduce((a, b) => (b.celsius > a.celsius ? b : a)); return `${esc(hot.label || 'max')} ${Math.round(hot.celsius)}&deg;C${h.temps.length > 1 ? `<div class="muted small">${h.temps.length} sensors</div>` : ''}`; };
+const diskCell = (h) => { if (!h.disks.length) return NA; const main = h.disks.find((x) => x.path === '/' || /^[A-Z]:\\?$/i.test(x.path || '')) || h.disks.reduce((a, b) => (b.totalBytes > a.totalBytes ? b : a)); const p = Math.round((main.usedBytes / main.totalBytes) * 100); return `${p}% <span class="muted small">${esc(main.path || '')}</span>${h.disks.length > 1 ? `<div class="muted small">${h.disks.length} disks</div>` : ''}`; };
 async function devices() {
   const { devices: ds } = await api('GET', '/api/devices');
   $('#device-filter').innerHTML = '<option value="">All devices</option>' + ds.map((d) => `<option value="${esc(d.id)}">${esc(d.name || d.hostname || d.id)}</option>`).join('');
   $('#devices-table tbody').innerHTML = ds.map((d) => {
     const s = d.system || {}; const eng = s.engines ? Object.entries(s.engines).map(([k, v]) => `<span class="pill ${v && v.running ? 'ok' : ''}">${esc(k)} ${v && v.running ? 'up' : 'down'}</span>`).join(' ') : '';
-    const mem = s.memory && s.memory.total ? Math.round((s.memory.used / s.memory.total) * 100) + '%' : '';
-    return `<tr class="click" data-id="${esc(d.id)}"><td><b>${esc(d.name || d.hostname || d.id)}</b><div class="muted small">${esc(d.id)}</div></td><td>${esc(d.app_name || '')} ${esc(d.app_version || '')}</td><td>${esc(d.os || (s.os && [s.os.name, s.os.version].join(' ')) || d.platform || '')}</td><td>${eng}</td>
-      <td>${[s.cpu && s.cpu.usage != null ? Math.round(s.cpu.usage) + '%' : '', mem].filter(Boolean).join(' / ')}</td><td>${backlogText(d.backlog)}</td><td>${d.errors_24h ? `<span class="pill error">${d.errors_24h}</span>` : '0'}</td><td title="${esc(when(d.last_seen))}">${esc(ago(d.last_seen))}</td><td>${d.key_revoked_at ? '<span class="pill bad">revoked</span>' : esc(d.key_name || '')}</td></tr>`;
-  }).join('') || '<tr><td colspan="9" class="muted">No devices yet. Issue an API key and enter it in GT Edge Desktop.</td></tr>';
+    const hw = hostHw(d); const mem = hw.mt ? Math.round((hw.mt.usedBytes / hw.mt.totalBytes) * 100) + '%' : '';
+    return `<tr class="click" data-id="${esc(d.id)}"><td><b>${esc(d.name || d.hostname || d.id)}</b><div class="muted small">${esc(d.id)}</div></td><td>${makeModel(hw)}</td><td>${hw.inv.serial ? `<code>${esc(hw.inv.serial)}</code>` : NA}</td><td>${esc(d.app_name || '')} ${esc(d.app_version || '')}</td><td>${esc(d.os || (s.os && [s.os.name, s.os.version].join(' ')) || d.platform || '')}</td><td>${eng}</td>
+      <td>${[hw.cpu != null ? Math.round(hw.cpu) + '%' : '', mem].filter(Boolean).join(' / ') || NA}</td><td>${tempCell(hw)}</td><td>${diskCell(hw)}</td><td>${backlogText(d.backlog)}</td><td>${d.errors_24h ? `<span class="pill error">${d.errors_24h}</span>` : '0'}</td><td title="${esc(when(d.last_seen))}">${esc(ago(d.last_seen))}</td><td>${d.key_revoked_at ? '<span class="pill bad">revoked</span>' : esc(d.key_name || '')}</td></tr>`;
+  }).join('') || '<tr><td colspan="13" class="muted">No devices yet. Issue an API key and enter it in GT Edge Desktop.</td></tr>';
   $$('#devices-table tr.click').forEach((tr) => tr.addEventListener('click', () => deviceDetail(tr.dataset.id)));
 }
 async function deviceDetail(id) {
@@ -247,6 +260,12 @@ async function deviceDetail(id) {
   el.innerHTML = `<h3>${esc(d.name || d.hostname || d.id)}</h3><div class="kv">
     <span class="muted">Device id</span><span><code>${esc(d.id)}</code></span><span class="muted">App</span><span>${esc(d.app_name || '')} ${esc(d.app_version || '')} ${esc(d.edition || '')}</span>
     <span class="muted">Offline backlog</span><span>${backlogText(d.backlog)}${d.backlog && d.backlog.drainRateEps != null ? ` <span class="muted small">(drain ${esc(String(d.backlog.drainRateEps))} events/s)</span>` : ''}</span>
+    <span class="muted">Make and model</span><span>${makeModel(hostHw(d))}</span>
+    <span class="muted">Serial number</span><span>${d.inventory && d.inventory.serial ? `<code>${esc(d.inventory.serial)}</code>` : NA}</span>
+    <span class="muted">Hardware</span><span>${d.inventory ? esc([d.inventory.cpuModel, d.inventory.cpuCores != null && d.inventory.cpuCores + ' cores', d.inventory.memoryTotalBytes && bytes(d.inventory.memoryTotalBytes) + ' RAM', d.inventory.os, d.inventory.arch].filter(Boolean).join(' · ')) || NA : NA}${d.inventory && d.inventory.ts ? ` <span class="muted small">(reported ${esc(ago(d.inventory.ts))})</span>` : ''}</span>
+    <span class="muted">Temperatures</span><span>${(() => { const h = hostHw(d); return h.temps.length ? h.temps.map((x) => `${esc(x.label || 'sensor')} ${x.celsius}&deg;C`).join(', ') : NA; })()}</span>
+    <span class="muted">Disk use</span><span>${(() => { const h = hostHw(d); return h.disks.length ? h.disks.map((x) => `${esc(x.path || '')} ${Math.round((x.usedBytes / x.totalBytes) * 100)}% (${esc(bytes(x.usedBytes))} of ${esc(bytes(x.totalBytes))})`).join(', ') : NA; })()}</span>
+    <span class="muted">Telemetry</span><span>${d.telemetry && d.telemetry.ts ? `reported ${esc(ago(d.telemetry.ts))}` : NA}</span>
     <span class="muted">CPU</span><span>${esc(s.cpu ? `${s.cpu.model || ''} · ${s.cpu.cores || '?'} cores · ${s.cpu.usage != null ? Math.round(s.cpu.usage) + '%' : ''}` : '')}</span>
     <span class="muted">Memory</span><span>${s.memory ? esc(bytes(s.memory.used) + ' of ' + bytes(s.memory.total)) : ''}</span>
     <span class="muted">GPUs</span><span>${esc((s.gpus || []).map((g) => `${g.name}${g.util != null ? ' ' + g.util + '%' : ''}`).join(', '))}</span>

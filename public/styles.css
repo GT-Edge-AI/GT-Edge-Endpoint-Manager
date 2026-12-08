@@ -149,3 +149,5 @@ fieldset { border:1px solid var(--line); border-radius:10px; margin:12px 0; padd
 .chart-ticks { display:flex; justify-content:space-between; margin-top:4px; }
 .grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px; }
 table.breakdown td { padding:4px 6px; } table.breakdown .bar-cell { width:50%; } .hbar { display:block; height:10px; border-radius:5px; background:var(--accent-bg); }
+/* 0.6.7: hardware columns in the connected-hosts table */
+#devices-table td code { white-space:nowrap; } #devices-table td:nth-child(8), #devices-table td:nth-child(9) { white-space:nowrap; }
