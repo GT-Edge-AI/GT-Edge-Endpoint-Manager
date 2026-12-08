@@ -89,7 +89,7 @@ test('0.6.6: with an installation present and no option, an unattended run stops
   r = await x.run('main', '', {}); assert.equal(r.status, 2, 'no terminal and no option: stops, never overwrites'); assert.equal(snap(x.opt), before);
   // the menu (a terminal is simulated): shows the four choices and quit changes nothing
   r = await x.run('main', '6\n', { OBS_INTERACTIVE: 'yes' }); assert.equal(r.status, 0, r.out);
-  for (const m of [/1\) New install, side by side/, /2\) Upgrade/, /3\) Nuclear wipe/, /4\) Validate the installation and generate a new super admin password/]) assert.match(r.out, m);
+  for (const m of [/1\) New install/, /2\) Upgrade/, /3\) Full installation wipe \(not recoverable\)/, /4\) Validate the installation and generate a new super admin password/]) assert.match(r.out, m);
   assert.equal(snap(x.opt), before);
   r = await x.run('main', '9\n', { OBS_INTERACTIVE: 'yes' }); assert.notEqual(r.status, 0); assert.match(r.out, /Nothing chosen/); assert.equal(snap(x.opt), before);
   // the old unattended migration switch still works for a GT Log Server only host

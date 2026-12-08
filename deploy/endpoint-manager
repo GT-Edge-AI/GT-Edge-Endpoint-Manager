@@ -1,0 +1,308 @@
+#!/usr/bin/env bash
+# GT Edge Endpoint Manager operator menu (0.6.7.1). The installer puts this file at /usr/local/bin/endpoint-manager.
+# Type  endpoint-manager  in a terminal on the server (plain SSH is fine) for a guided menu:
+#   1) New install   2) Upgrade (pick a version)   3) Full installation wipe (not recoverable)
+#   4) Validate the installation and generate a new super admin password   5) Add a user   6) Quit
+# The same without the menu, for scripts:
+#   endpoint-manager versions                                  installed version(s) and the releases on GitHub
+#   endpoint-manager status                                    installations on this host
+#   endpoint-manager install [--version X] [-- <installer options>]   new install (side by side when one exists)
+#   endpoint-manager upgrade [--version X|latest] [--yes] [--dir D]   upgrade to that release (newer versions only)
+#   endpoint-manager validate [--email E] [--dir D]            health checks, then a new super admin password (shown once)
+#   endpoint-manager check [--dir D]                           health checks only
+#   endpoint-manager add-user --email E --role admin|auditor|security [--name "N"] [--dir D]
+#   endpoint-manager wipe --confirm "NUCLEAR WIPE <host>" [--dir D]   remove the installation (typed phrase required)
+#   endpoint-manager help | --version
+# Needs root; it asks for sudo by itself. Passwords are only shown on the terminal, never written to a log.
+set -uo pipefail
+
+EM_STUB_VERSION="0.6.7.1"
+PRODUCT="GT Edge Endpoint Manager"
+REPO="${EM_REPO:-GT-Edge-AI/GT-Edge-Endpoint-Manager}"
+REPO_URL="${EM_REPO_URL:-https://github.com/$REPO.git}"
+RELEASES_URL="${EM_RELEASES_URL:-https://api.github.com/repos/$REPO/releases?per_page=100}"
+OPT_ROOT="${OBS_OPT_ROOT:-/opt}"
+WORK_ROOT="${EM_WORK_DIR:-/var/tmp}"
+INSTALLER="install-gt-edge-endpoint-manager.sh"
+BACKUP_DIR="${OBS_MIGRATION_BACKUP_DIR:-/var/backups/gt-edge-em}"
+
+if [[ -t 1 ]]; then R=$'\033[0;31m'; G=$'\033[0;32m'; Y=$'\033[1;33m'; B=$'\033[0;34m'; N=$'\033[0m'; else R=""; G=""; Y=""; B=""; N=""; fi
+ok()   { echo "${G}✓ $*${N}"; }
+err()  { echo "${R}✗ $*${N}" >&2; }
+warn() { echo "${Y}⚠ $*${N}"; }
+info() { echo "${B}ℹ $*${N}"; }
+die()  { err "$*"; exit 1; }
+show_help() { awk 'NR>1 && !/^#/ {exit} NR>1' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+
+# ---------- root ----------
+if [[ $EUID -ne 0 && "${EM_SKIP_ROOT_CHECK:-}" != yes ]]; then
+  case "${1:-}" in help|-h|--help) show_help; exit 0 ;; --version|-v) echo "$EM_STUB_VERSION"; exit 0 ;; esac
+  command -v sudo >/dev/null 2>&1 || die "Please run as root."
+  exec sudo "$0" "$@"
+fi
+
+WORK_DIRS=()
+cleanup() { local d; for d in "${WORK_DIRS[@]+"${WORK_DIRS[@]}"}"; do [[ -n "$d" && "$d" == "$WORK_ROOT"/endpoint-manager-* ]] && rm -rf "$d"; done; return 0; }
+trap cleanup EXIT
+
+EOF_INPUT=false
+ask() {  # ask "Question" [default] -> REPLY (end of input means quit)
+  local q="$1" d="${2:-}"
+  if ! read -r -p "$q${d:+ [$d]}: " REPLY; then EOF_INPUT=true; REPLY=""; echo ""; fi
+  [[ -z "$REPLY" ]] && REPLY="$d"; return 0
+}
+yesno() { ask "$1 (y/n)" "${2:-n}"; [[ "$REPLY" =~ ^[Yy] ]]; }
+
+# ---------- versions ----------
+norm() { local v="${1#v}"; echo "${v%%[-+ ]*}"; }
+ver_cmp() {  # ver_cmp A B -> prints -1, 0 or 1 (numeric, any number of parts: 0.6.7 < 0.6.7.1 < 0.6.8)
+  local IFS=. i a b; local -a x y; read -r -a x <<<"$(norm "$1")"; read -r -a y <<<"$(norm "$2")"
+  for ((i=0; i<${#x[@]} || i<${#y[@]}; i++)); do
+    a="${x[i]:-0}"; b="${y[i]:-0}"; [[ "$a" =~ ^[0-9]+$ ]] || a=0; [[ "$b" =~ ^[0-9]+$ ]] || b=0
+    if ((10#$a > 10#$b)); then echo 1; return; elif ((10#$a < 10#$b)); then echo -1; return; fi
+  done; echo 0
+}
+sort_versions_desc() { local v out=(); while read -r v; do [[ -n "$v" ]] && out+=("$v"); done
+  local i j t n=${#out[@]}; for ((i=0;i<n;i++)); do for ((j=i+1;j<n;j++)); do if [[ "$(ver_cmp "${out[j]}" "${out[i]}")" == 1 ]]; then t="${out[i]}"; out[i]="${out[j]}"; out[j]="$t"; fi; done; done
+  for v in "${out[@]+"${out[@]}"}"; do echo "$v"; done; }
+
+# Published releases (not drafts, not pre-releases), newest first, as version numbers without "v".
+RELEASES=(); RELEASES_LOADED=false
+load_releases() {
+  $RELEASES_LOADED && return 0
+  local json="" list=""
+  if [[ -n "${EM_RELEASES_FILE:-}" ]]; then json=$(cat "$EM_RELEASES_FILE" 2>/dev/null || true)
+  else json=$(curl -fsSL --max-time 20 -H 'Accept: application/vnd.github+json' "$RELEASES_URL" 2>/dev/null || true); fi
+  if [[ -n "$json" ]] && command -v jq >/dev/null 2>&1; then
+    list=$(jq -r '.[] | select((.draft|not) and (.prerelease|not)) | .tag_name' <<<"$json" 2>/dev/null || true)
+  fi
+  if [[ -z "$list" ]] && command -v git >/dev/null 2>&1; then   # no API answer (rate limit, no jq): the tags themselves
+    list=$(git ls-remote --tags --refs "$REPO_URL" 2>/dev/null | sed -n 's#.*refs/tags/##p' || true)
+  fi
+  RELEASES=(); local v; while read -r v; do [[ "$v" =~ ^v?[0-9]+(\.[0-9]+)+$ ]] && RELEASES+=("$(norm "$v")"); done < <(printf '%s\n' "$list" | sort_versions_desc)
+  RELEASES_LOADED=true
+  [[ ${#RELEASES[@]} -gt 0 ]]
+}
+latest_release() { load_releases && echo "${RELEASES[0]}"; }
+tag_of() { echo "v$(norm "$1")"; }
+
+# Downloads one release into a temporary folder (removed when this command ends) -> FETCHED
+FETCHED=""
+fetch_release() {
+  local v; v=$(norm "$1"); local tag; tag=$(tag_of "$v")
+  mkdir -p "$WORK_ROOT"; local d; d=$(mktemp -d "$WORK_ROOT/endpoint-manager-XXXXXX") || die "Could not make a work folder in $WORK_ROOT"
+  WORK_DIRS+=("$d"); chmod 700 "$d"
+  info "Downloading $PRODUCT $v"
+  if command -v git >/dev/null 2>&1; then
+    git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" "$REPO_URL" "$d/src" >/dev/null 2>&1 || die "Could not download release $tag from $REPO_URL"
+  else
+    mkdir -p "$d/src"; curl -fsSL --max-time 300 "https://github.com/$REPO/archive/refs/tags/$tag.tar.gz" | tar -xz --strip-components=1 -C "$d/src" || die "Could not download release $tag"
+  fi
+  [[ -f "$d/src/$INSTALLER" ]] || die "Release $tag has no $INSTALLER"
+  local got; got=$(dir_version "$d/src"); [[ "$(ver_cmp "$got" "$v")" == 0 ]] || die "Release $tag says it is version ${got:-unknown}; stopped"
+  FETCHED="$d/src"
+}
+
+# ---------- installations on this host ----------
+dir_version() { sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$1/package.json" 2>/dev/null | head -1; }
+INSTALLS=(); LEGACY=""
+find_installs() {
+  INSTALLS=(); LEGACY=""; local d
+  for d in "$OPT_ROOT/gt-edge-em" "$OPT_ROOT"/gt-edge-em-*; do [[ -f "$d/.env" && -f "$d/docker-compose.yml" ]] && INSTALLS+=("$d"); done
+  for d in "$OPT_ROOT/gt-log" "$OPT_ROOT/gt-obs"; do [[ -f "$d/.env" && -f "$d/docker-compose.yml" ]] && { LEGACY="$d"; break; }; done
+  return 0
+}
+running_of() { command -v docker >/dev/null 2>&1 || { echo "Docker not installed"; return; }
+  local p; p=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$1/.env" 2>/dev/null | tail -1); p="${p:-gt-edge-em}"
+  local n; n=$( (cd "$1" && docker compose -p "$p" ps --status running -q 2>/dev/null) | wc -l | tr -d ' '); [[ "${n:-0}" -gt 0 ]] && echo running || echo "not running"; }
+show_installs() {
+  find_installs; local d
+  if [[ ${#INSTALLS[@]} -eq 0 && -z "$LEGACY" ]]; then echo "  No installation on this host yet."; return 0; fi
+  for d in "${INSTALLS[@]+"${INSTALLS[@]}"}"; do echo "  $PRODUCT $(dir_version "$d") in $d ($(running_of "$d"))"; done
+  [[ -n "$LEGACY" ]] && echo "  GT Log Server $(dir_version "$LEGACY") in $LEGACY (Upgrade moves it to $PRODUCT)"
+  return 0
+}
+DIR=""
+pick_install() {  # -> DIR (from --dir, the only one, or a numbered choice)
+  find_installs
+  if [[ -n "$DIR" ]]; then DIR="${DIR%/}"; [[ -f "$DIR/.env" && -f "$DIR/docker-compose.yml" ]] || die "No installation in $DIR"; return 0; fi
+  [[ ${#INSTALLS[@]} -gt 0 ]] || return 1
+  if [[ ${#INSTALLS[@]} -eq 1 ]]; then DIR="${INSTALLS[0]}"; return 0; fi
+  [[ -t 0 || "${EM_INTERACTIVE:-}" == yes ]] || die "More than one installation (${INSTALLS[*]}). Say which with --dir <folder>."
+  echo "Which installation?"; local i=1 d; for d in "${INSTALLS[@]}"; do echo "  $i) $d ($(dir_version "$d"))"; i=$((i+1)); done
+  ask "Choose" "1"; [[ "$REPLY" =~ ^[0-9]+$ && "$REPLY" -ge 1 && "$REPLY" -le ${#INSTALLS[@]} ]] || { err "Not a choice: $REPLY"; return 2; }
+  DIR="${INSTALLS[$((REPLY-1))]}"
+}
+# The installer of the installed version, copied out first (a wipe removes the folder it lives in).
+INSTALLED_INSTALLER=""
+use_installed_installer() {
+  local need="$1"
+  if [[ -f "$DIR/$INSTALLER" ]] && grep -q -- "$need" "$DIR/$INSTALLER"; then
+    mkdir -p "$WORK_ROOT"; local d; d=$(mktemp -d "$WORK_ROOT/endpoint-manager-XXXXXX") || die "Could not make a work folder"; WORK_DIRS+=("$d"); chmod 700 "$d"
+    cp "$DIR/$INSTALLER" "$d/$INSTALLER"; INSTALLED_INSTALLER="$d/$INSTALLER"; return 0
+  fi
+  local l; l=$(latest_release) || die "The installed version has no $need option and the releases on GitHub cannot be read."
+  fetch_release "$l"; INSTALLED_INSTALLER="$FETCHED/$INSTALLER"
+}
+installer() { if [[ -n "${EM_INSTALLER_WRAPPER:-}" ]]; then bash "$EM_INSTALLER_WRAPPER" "$@"; else bash "$@"; fi; }   # the wrapper is for tests only
+sub() { ( trap cleanup EXIT; WORK_DIRS=(); "$@" ); }   # one menu action; its errors return to the menu
+
+# ---------- 1. New install ----------
+do_install() {  # do_install [version] [installer options...]
+  local v="${1:-}"; shift || true
+  find_installs
+  local args=("$@")
+  if [[ ${#INSTALLS[@]} -gt 0 || -n "$LEGACY" ]]; then
+    echo ""; info "An installation is already here:"; show_installs
+    echo "  A new install goes next to it, with its own folder, name and port. The existing one is not touched."
+    echo "  (To replace it, choose Upgrade, or Full installation wipe first.)"
+    if [[ -t 0 || "${EM_INTERACTIVE:-}" == yes ]]; then yesno "Make a second installation?" "n" || { echo "Nothing was changed."; return 0; }; fi
+    args=(--new-install "${args[@]+"${args[@]}"}")
+  fi
+  if [[ -z "$v" || "$v" == latest ]]; then
+    load_releases || die "Could not read the releases from GitHub ($RELEASES_URL). Check the internet connection, or say --version."
+    if [[ -z "$v" && ( -t 0 || "${EM_INTERACTIVE:-}" == yes ) && ${#RELEASES[@]} -gt 1 ]]; then
+      echo "Which version?"; local i; for ((i=0; i<${#RELEASES[@]} && i<10; i++)); do echo "  $((i+1))) ${RELEASES[i]}$([[ $i -eq 0 ]] && echo " (latest)")"; done
+      ask "Choose" "1"; [[ "$REPLY" =~ ^[0-9]+$ && "$REPLY" -ge 1 && "$REPLY" -le ${#RELEASES[@]} && "$REPLY" -le 10 ]] || { err "Not a choice: $REPLY"; return 2; }
+      v="${RELEASES[$((REPLY-1))]}"
+    else v="${RELEASES[0]}"; fi
+  fi
+  [[ "$(ver_cmp "$v" 0.6.6)" -ge 0 ]] || die "Versions before 0.6.6 cannot be installed with endpoint-manager."
+  fetch_release "$v"
+  installer "$FETCHED/$INSTALLER" "${args[@]+"${args[@]}"}"
+}
+
+# ---------- 2. Upgrade ----------
+do_upgrade() {  # do_upgrade [version|latest] [yes]
+  local want="${1:-}" yes="${2:-}" cur
+  if ! pick_install; then
+    find_installs; [[ -n "$LEGACY" ]] || { err "There is no installation to upgrade. Choose New install."; return 1; }
+    DIR="$LEGACY"; cur=$(dir_version "$LEGACY"); info "GT Log Server $cur in $LEGACY: Upgrade moves it to $PRODUCT (one time, data kept)."
+  else cur=$(dir_version "$DIR"); fi
+  echo ""; echo "  Installed: ${cur:-unknown} in $DIR"
+  load_releases || { err "Could not read the releases from GitHub ($RELEASES_URL). Check the internet connection and try again."; return 1; }
+  local newer=() v; for v in "${RELEASES[@]}"; do [[ "$(ver_cmp "$v" "${cur:-0}")" == 1 ]] && newer+=("$v"); done
+  if [[ -z "$want" ]]; then
+    if [[ ${#newer[@]} -eq 0 ]]; then ok "You have the newest release (${RELEASES[0]}). Nothing to upgrade."; return 0; fi
+    echo "  Newer releases you can upgrade to:"
+    local i; for ((i=0; i<${#newer[@]}; i++)); do echo "    $((i+1))) ${newer[i]}$([[ "${newer[i]}" == "${RELEASES[0]}" ]] && echo "  (latest)")"; done
+    echo "  Older versions are not offered: database changes only go forward. Every upgrade saves a database dump and the"
+    echo "  previous code in $BACKUP_DIR, and a failed upgrade puts the previous version back by itself."
+    ask "Which version" "1"; $EOF_INPUT && return 0
+    [[ "$REPLY" =~ ^[0-9]+$ && "$REPLY" -ge 1 && "$REPLY" -le ${#newer[@]} ]] || { err "Not a choice: $REPLY. Nothing was changed."; return 2; }
+    want="${newer[$((REPLY-1))]}"
+  fi
+  [[ "$want" == latest ]] && want="${RELEASES[0]}"; want=$(norm "$want")
+  local found=false; for v in "${RELEASES[@]}"; do [[ "$v" == "$want" ]] && found=true; done
+  $found || { err "$want is not a published release. Published: ${RELEASES[*]}"; return 1; }
+  [[ "$(ver_cmp "$want" "${cur:-0}")" == 1 ]] || { err "$want is not newer than the installed ${cur:-version}. Only newer versions can be installed over an installation (database changes only go forward)."; return 1; }
+  fetch_release "$want"
+  local args=(--upgrade); [[ "$DIR" != "$LEGACY" ]] && args+=(--dir "$DIR"); [[ "$yes" == yes ]] && args+=(--unattended)
+  installer "$FETCHED/$INSTALLER" "${args[@]}"
+}
+
+# ---------- 3. Full installation wipe ----------
+do_wipe() {  # do_wipe [confirm phrase]
+  local phrase="${1:-}"
+  pick_install || { err "There is no $PRODUCT installation on this host to wipe."; return 1; }
+  echo ""; err "FULL INSTALLATION WIPE of $PRODUCT $(dir_version "$DIR") in $DIR"
+  echo "  Removes its containers, database (all users, records and the audit trail), keys, settings, certificates,"
+  echo "  Desktop configs, service and encrypted volume. This cannot be undone from here: paired Desktop apps stop"
+  echo "  reporting until they are enrolled on a new server. A last safety dump is still written to $BACKUP_DIR (root only)."
+  echo "  endpoint-manager itself stays, so you can choose New install afterwards."
+  use_installed_installer "--no-reinstall"
+  local args=(--dir "$DIR" --wipe --no-reinstall); [[ -n "$phrase" ]] && args+=(--confirm "$phrase" --unattended)
+  installer "$INSTALLED_INSTALLER" "${args[@]}"
+}
+
+# ---------- 4. Validate and a new super admin password ----------
+do_validate() {  # do_validate [email]
+  pick_install || { err "There is no $PRODUCT installation on this host. Choose New install."; return 1; }
+  use_installed_installer "--validate-and-reset-admin"
+  installer "$INSTALLED_INSTALLER" --dir "$DIR" --validate-and-reset-admin ${1:+"$1"}
+}
+do_check() { pick_install || { err "There is no $PRODUCT installation on this host."; return 1; }; use_installed_installer "--validate"; installer "$INSTALLED_INSTALLER" --dir "$DIR" --validate; }
+
+# ---------- 5. Add a user ----------
+valid_email() { [[ "$1" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; }
+do_add_user() {  # do_add_user [email] [role] [name]
+  local email="${1:-}" role="${2:-}" name="${3:-}"
+  pick_install || { err "There is no $PRODUCT installation on this host. Choose New install."; return 1; }
+  if [[ -z "$email" ]]; then
+    ask "Full name" ""; name="$REPLY"; $EOF_INPUT && return 0
+    ask "Email (this is the sign-in name)" ""; email="$REPLY"; $EOF_INPUT && return 0
+    echo "  Role:"; echo "    1) admin     manages the server, settings and users"; echo "    2) auditor   reads, searches and exports records"; echo "    3) security  events and access logs"
+    ask "Choose" "2"; case "$REPLY" in 1|admin) role=admin ;; 2|auditor) role=auditor ;; 3|security) role=security ;; *) err "Not a role: $REPLY. Nothing was changed."; return 2 ;; esac
+  fi
+  valid_email "$email" || { err "Not an email address: $email. Nothing was changed."; return 2; }
+  case "$role" in admin|auditor|security) ;; *) err "Role must be admin, auditor or security."; return 2 ;; esac
+  [[ "$name" == -* ]] && { err "The name cannot start with a dash."; return 2; }
+  use_installed_installer "--add-user"
+  installer "$INSTALLED_INSTALLER" --dir "$DIR" --add-user "$email" "$role" ${name:+"$name"}
+}
+
+# ---------- versions / status ----------
+do_versions() {
+  find_installs; echo "Installed:"; show_installs
+  echo "Releases on GitHub (https://github.com/$REPO/releases):"
+  if load_releases; then local v; for v in "${RELEASES[@]}"; do echo "  $v$([[ "$v" == "${RELEASES[0]}" ]] && echo "  (latest)")"; done
+  else echo "  could not be read ($RELEASES_URL)"; fi
+}
+
+# ---------- the menu ----------
+menu() {
+  while :; do
+    echo ""; echo "$PRODUCT"; show_installs
+    echo ""; echo "What would you like to do?"
+    echo "  1) New install"
+    echo "  2) Upgrade"
+    echo "  3) Full installation wipe (not recoverable)"
+    echo "  4) Validate the installation and generate a new super admin password"
+    echo "  5) Add a user"
+    echo "  6) Quit"
+    ask "Choose 1-6" ""; $EOF_INPUT && return 0
+    DIR="$ARG_DIR"
+    case "$REPLY" in
+      1) sub do_install "" ;;
+      2) sub do_upgrade "" ;;
+      3) sub do_wipe "" ;;
+      4) sub do_validate "" ;;
+      5) sub do_add_user "" ;;
+      6|q|Q|quit|exit) return 0 ;;
+      *) err "Please type a number from 1 to 6."; continue ;;
+    esac
+    echo ""; ask "Press Enter for the menu" ""; $EOF_INPUT && return 0
+  done
+}
+
+# ---------- arguments ----------
+ARG_DIR=""; VERSION=""; YES=""; EMAIL=""; ROLE=""; NAME=""; CONFIRM=""; PASS=()
+cmd="${1:-menu}"; [[ $# -gt 0 ]] && shift
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dir|-d) ARG_DIR="${2:?--dir needs a folder}"; shift ;;
+    --version) VERSION="${2:?--version needs a version, or latest}"; shift ;;
+    --yes|-y) YES=yes ;;
+    --email) EMAIL="${2:?--email needs an address}"; shift ;;
+    --role) ROLE="${2:?--role needs admin, auditor or security}"; shift ;;
+    --name) NAME="${2:?--name needs a name}"; shift ;;
+    --confirm) CONFIRM="${2:?--confirm needs the phrase}"; shift ;;
+    --) shift; PASS=("$@"); break ;;
+    *) die "Unknown option: $1 (see: endpoint-manager help)" ;;
+  esac; shift
+done
+DIR="$ARG_DIR"
+case "$cmd" in
+  menu) menu ;;
+  install|new-install) do_install "$VERSION" "${PASS[@]+"${PASS[@]}"}" ;;
+  upgrade) do_upgrade "$VERSION" "$YES" ;;
+  wipe) [[ -n "$CONFIRM" || -t 0 ]] || die "Not wiped. Add --confirm \"NUCLEAR WIPE $(hostname -s 2>/dev/null || hostname)\""; do_wipe "$CONFIRM" ;;
+  validate) do_validate "$EMAIL" ;;
+  check) do_check ;;
+  add-user) [[ -n "$EMAIL" ]] || die "add-user needs --email and --role (or run endpoint-manager for the menu)"; do_add_user "$EMAIL" "${ROLE:-auditor}" "$NAME" ;;
+  versions) do_versions ;;
+  status) show_installs ;;
+  help|-h|--help) show_help ;;
+  -v|--version) echo "$EM_STUB_VERSION" ;;
+  *) die "Unknown command: $cmd (see: endpoint-manager help)" ;;
+esac

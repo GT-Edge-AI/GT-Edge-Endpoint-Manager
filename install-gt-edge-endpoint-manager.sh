@@ -24,8 +24,10 @@
 # Usage: sudo ./install-gt-edge-endpoint-manager.sh [--dir /opt/gt-edge-em] [--mode cloudflare|ip] [--unattended] [--skip-docker-install]
 #        sudo ./install-gt-edge-endpoint-manager.sh --migrate [--from /opt/gt-log]   one-time move of a GT Log Server installation
 # An installation that already exists (0.6.6): run with no option and a menu offers 1 new install side by side, 2 upgrade,
-# 3 nuclear wipe, 4 validate and generate a new super admin password. The same choices without a menu (nothing is ever
-# overwritten or removed without one of them):
+# 3 full installation wipe (not recoverable), 4 validate and generate a new super admin password, 5 add a user, 6 quit.
+# 0.6.7.1: after the first install the same menu is one word away:  endpoint-manager  (Upgrade there lists the installed
+# version and the newer releases on GitHub to choose from; endpoint-manager help lists its script options).
+# The same choices without a menu (nothing is ever overwritten or removed without one of them):
 #        sudo ./install-gt-edge-endpoint-manager.sh --new-install [--dir <new folder>] [--port 8089]   next to the existing one: own folder, names and port
 #        sudo ./install-gt-edge-endpoint-manager.sh --upgrade                                          keeps the data; also moves GT Log Server from /opt/gt-log
 #        sudo ./install-gt-edge-endpoint-manager.sh --wipe [--confirm "NUCLEAR WIPE <host>"] [--no-reinstall]   backup first, then removes everything and installs clean
@@ -46,6 +48,7 @@
 #   Super admin at install:   OBS_ADMIN_EMAIL (default admin@gt-edge-em.local)
 #   macOS: Docker Desktop, OrbStack or Colima (OBS_MAC_DOCKER=colima|orbstack|docker-desktop installs one with Homebrew)
 #   Admin command on the host after install:  sudo gt-edge-em <command>   (for example: sudo gt-edge-em deployment)
+#   Operator menu on the host after install:  endpoint-manager             (0.6.7.1; asks for sudo by itself)
 set -euo pipefail
 
 # macOS ships bash 3.2; this installer needs bash 4+ (Homebrew's bash). Re-run with it when it is there.
@@ -54,7 +57,7 @@ if [[ "${BASH_VERSINFO[0]}" -lt 4 ]]; then
   echo "This installer needs bash 4 or newer. On macOS: brew install bash, then run it again." >&2; exit 1
 fi
 
-INSTALLER_VERSION="0.6.7"
+INSTALLER_VERSION="0.6.7.1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # absolute, taken before anything changes directory
 PRODUCT_NAME="GT Edge Endpoint Manager"
 INSTALL_DIR=""          # default /opt/gt-edge-em
@@ -740,6 +743,17 @@ exec docker compose exec -T app node src/cli.js "\$@"
 CMD
   chmod 755 "$HOST_CMD"; chown root "$HOST_CMD" 2>/dev/null || true
   ok "Admin command: sudo gt-edge-em <command>"
+  install_operator_menu
+}
+
+# 0.6.7.1: the operator menu, /usr/local/bin/endpoint-manager (deploy/endpoint-manager). One for the host: it finds every
+# installation, so a side-by-side install replaces it with its own (same or newer) copy. A wipe leaves it in place.
+install_operator_menu() {
+  local src="$INSTALL_DIR/deploy/endpoint-manager" dst="$BIN_DIR/endpoint-manager"
+  [[ -f "$src" ]] || src="$SCRIPT_DIR/deploy/endpoint-manager"
+  [[ -f "$src" ]] || { warn "deploy/endpoint-manager is missing, so the endpoint-manager command was not installed"; return 0; }
+  mkdir -p "$BIN_DIR"; cp "$src" "$dst.tmp" && chmod 755 "$dst.tmp" && mv -f "$dst.tmp" "$dst"; chown root "$dst" 2>/dev/null || true
+  ok "Operator menu: type  endpoint-manager  (new install, upgrade with a version choice, wipe, validate and new super admin password, add a user)"
 }
 
 show_result() {
@@ -761,6 +775,7 @@ show_result() {
   echo "  The setup guide then walks you through object storage (with a connection test), streaming, encryption, backups,"
   echo "  more users, single sign-on and your first Desktop API key. Add users in Settings, or: sudo ./install-gt-edge-endpoint-manager.sh --add-user"
   echo "  Check everything any time:  sudo ./install-gt-edge-endpoint-manager.sh --validate"
+  echo "  Operator menu any time:     endpoint-manager   (new install, upgrade with a version choice, wipe, validate and new super admin password, add a user)"
   echo ""
   echo "  Break-glass sign-in with the setup token (kept for emergencies): sudo cat $INSTALL_DIR/secrets/obs_admin_token"
   echo "  Restore from backup: docs/BACKUP.md"
@@ -938,6 +953,7 @@ setup_admin() {  # setup_admin [email]
 add_user_cli() {
   local email="${ACTION_ARGS[0]:-}" role="${ACTION_ARGS[1]:-}" name="${ACTION_ARGS[2]:-}"
   [[ -n "$email" ]] || { ask "Email of the new user" ""; email="$REPLY"; }
+  [[ -n "$name" || -n "${ACTION_ARGS[1]:-}" ]] || ! is_interactive || { ask "Full name (optional)" ""; name="$REPLY"; }
   [[ -n "$role" ]] || { ask "Role: admin (manages the server and users), auditor (read, search, export), security (events and access logs)" "auditor"; role="$REPLY"; }
   local out; out=$(dc exec -T app node src/cli.js add-user "$email" "$role" ${name:+"$name"} 2>&1) || die "Could not add the user: $out"
   local pw; pw=$(sed -n 's/^PASSWORD //p' <<<"$out")
@@ -1211,19 +1227,19 @@ pick_existing() {
   names_for_stack "$(stack_of "$INSTALL_DIR")"
 }
 
-existing_menu() {
+existing_menu() {   # 0.6.7.1: the same six choices as the endpoint-manager command
   echo ""; echo "What would you like to do?"
-  echo "  1) New install, side by side (its own folder, name and port; what is here is not touched)"
-  echo "  2) Upgrade (keeps all data and settings; also moves GT Log Server from /opt/gt-log)"
-  echo "  3) Nuclear wipe (backup first, then removes everything here and installs clean)"
+  echo "  1) New install"
+  echo "  2) Upgrade"
+  echo "  3) Full installation wipe (not recoverable)"
   echo "  4) Validate the installation and generate a new super admin password"
-  echo "  5) Other: add a user, Desktop config file, Google Workspace sign-in, Postgres connector"
+  echo "  5) Add a user"
   echo "  6) Quit"
+  echo "  (New install goes side by side: its own folder, name and port. Upgrade keeps all data and settings. The wipe takes a"
+  echo "   last safety dump, then removes everything. Desktop config, Google sign-in and the Postgres connector: see --help.)"
   ask "Choose" ""
   case "$REPLY" in
-    1) ACTION=new-install ;; 2) ACTION=upgrade ;; 3) ACTION=wipe ;; 4) ACTION=validate-admin ;;
-    5) echo "  1) Add a user   2) Create a Desktop config file   3) Set up Google Workspace sign-in   4) Postgres connector for reporting tools   5) Back"; ask "Choose" "5"
-       case "$REPLY" in 1) ACTION=add-user ;; 2) ACTION=desktop-config ;; 3) ACTION=configure-sso ;; 4) ACTION=pg-connector ;; *) existing_menu ;; esac ;;
+    1) ACTION=new-install ;; 2) ACTION=upgrade ;; 3) ACTION=wipe ;; 4) ACTION=validate-admin ;; 5) ACTION=add-user ;;
     6|q|Q) exit 0 ;; *) die "Nothing chosen. Nothing was changed." ;;
   esac
 }

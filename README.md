@@ -47,6 +47,22 @@ It installs Docker, creates every secret and certificate, starts the server with
 
 The installer ends by showing a super admin sign-in (once, on your terminal) and checking the whole installation. You can check it again any time with `sudo ./install-gt-edge-endpoint-manager.sh --validate`, and show a new super admin password with `sudo ./install-gt-edge-endpoint-manager.sh --reset-admin`. The admin command line is `sudo gt-edge-em <command>` (for example `sudo gt-edge-em deployment`).
 
+### After the install: `endpoint-manager`
+
+Any time later, sign in to the server over SSH and type `endpoint-manager` (it asks for sudo by itself). It opens a guided menu:
+
+```
+What would you like to do?
+  1) New install
+  2) Upgrade
+  3) Full installation wipe (not recoverable)
+  4) Validate the installation and generate a new super admin password
+  5) Add a user
+  6) Quit
+```
+
+Upgrade shows the version you have and the newer releases on GitHub, and you choose which one to install. Scripts can do the same without the menu, for example `endpoint-manager upgrade --version latest --yes` or `endpoint-manager add-user --email sam@example.com --role auditor --name "Sam Lee"`; `endpoint-manager help` lists them. Details: [docs/DEPLOY.md](docs/DEPLOY.md#the-operator-menu-endpoint-manager-0671).
+
 Then:
 
 1. Open the address and sign in as the super admin. The setup guide asks where the server is deployed (permanent), then walks through storage, backups and users.

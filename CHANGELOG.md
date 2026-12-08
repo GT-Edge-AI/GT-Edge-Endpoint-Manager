@@ -4,6 +4,38 @@ Called GT Log Server up to 0.6.4. Repository: https://github.com/GT-Edge-AI/GT-E
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
 
+## 0.6.7.1
+
+### Scope
+
+Operator workflow on the server: after the usual one-line SSH install, the admin types `endpoint-manager` for a guided menu (new install, upgrade with a choice of version, full wipe, validate with a new super admin password, add a user).
+
+### Changes
+
+- **`endpoint-manager` command.** The installer adds `/usr/local/bin/endpoint-manager` (`deploy/endpoint-manager`). It asks for sudo by itself, shows what is installed and opens a numbered menu titled "What would you like to do?": 1 New install, 2 Upgrade, 3 Full installation wipe (not recoverable), 4 Validate the installation and generate a new super admin password, 5 Add a user, 6 Quit. It works over plain SSH, returns to the menu after each choice, and asks which installation when there are several.
+- **Upgrade with a version choice.** Upgrade lists the installed version and the newer published releases on GitHub (drafts and pre-releases are left out; repository tags are used if the API cannot be read). The chosen release is downloaded to a temporary folder, removed afterwards, and its own installer upgrades in place with the existing safety steps (database dump, code copy, automatic roll back). Older versions are not offered because database changes only go forward.
+- **New install** lists the releases to choose from; with an installation already present it asks, then installs side by side.
+- **Full installation wipe** needs the typed phrase `NUCLEAR WIPE <host>`, removes containers, data, keys, settings and the service, and leaves `endpoint-manager` in place for a new install. A last safety dump is still written to `/var/backups/gt-edge-em` (root only).
+- **Add a user** asks full name, email and role (admin, auditor, security). The installer's own `--add-user` prompt now also asks for the name.
+- **Script options** without the menu: `endpoint-manager versions | status | install [--version X] | upgrade --version X|latest --yes | validate [--email E] | check | add-user --email E --role R [--name N] | wipe --confirm "NUCLEAR WIPE <host>"`, each with `--dir` for a chosen installation.
+- **Installer menu.** Running the installer on a host that already has an installation shows the same six choices. Desktop config files, Google Workspace sign-in and the Postgres connector moved from the menu's "Other" entry to their flags only.
+
+### Security and audit impact
+
+- Super admin and user passwords are shown once on the terminal and never written to a log (unchanged installer behaviour; with no terminal they go to a root-only file as before).
+- Releases are downloaded over HTTPS from the public repository; the installed server checks the signed release manifest at start, as in 0.6.5 and later. `deploy/endpoint-manager` is covered by the manifest.
+- No server, API, database or Desktop protocol change.
+
+### Compatibility
+
+- Version `0.6.7.1`. Upgrade with `endpoint-manager` (once installed), the installer menu (Upgrade) or `--upgrade`. No migrations.
+- All existing installer flags keep working.
+
+### Known limitations
+
+- Downgrades are not offered (forward-only database changes); use the pre-upgrade safety copy to go back.
+- New install and Upgrade from the menu use published releases 0.6.6 and later.
+
 ## 0.6.7
 
 ### Scope

@@ -16,7 +16,7 @@ The installer asks two questions up front:
    - **IP address / LAN**: the server serves HTTPS itself on `https://<ip>:8088`, TLS 1.3 only, with your certificate or a generated one (Desktop pins its fingerprint).
 2. **Encrypted volume for the database** (LUKS2), unless the machine already has full-disk encryption.
 
-It then installs Docker, generates all secrets, starts the stack, waits for the health check and adds the hardened `gt-edge-endpoint-manager` systemd unit (launchd on a Mac, see [MACOS.md](MACOS.md)) so it starts at boot, makes the installed code read-only and immutable ([TAMPER.md](TAMPER.md)) and adds the `sudo gt-edge-em` admin command.
+It then installs Docker, generates all secrets, starts the stack, waits for the health check and adds the hardened `gt-edge-endpoint-manager` systemd unit (launchd on a Mac, see [MACOS.md](MACOS.md)) so it starts at boot, makes the installed code read-only and immutable ([TAMPER.md](TAMPER.md)) and adds the `sudo gt-edge-em` admin command and the `endpoint-manager` operator menu (below).
 
 ### Cloudflare API token
 
@@ -57,14 +57,60 @@ At the end of an install the super admin's address, username and password are sh
 
 Once signed in, the super admin adds the people who manage the server under **Settings, Users**: add (a temporary password is shown once), change role, disable and re-enable, reset password. Roles: `admin` (manages the server, users, keys, settings and sees everything), `auditor` (search, verify, export, read conversation text) and `security` (events and access logs, no conversation text). Users can also sign in with single sign-on, see [SSO.md](SSO.md); the role set for their email applies.
 
-### Running the installer again: the menu (0.6.6)
+### The operator menu: `endpoint-manager` (0.6.7.1)
 
-If the installer finds an existing GT Edge Endpoint Manager (`/opt/gt-edge-em`, or any other folder with its stack) or an old GT Log Server (`/opt/gt-log`, `/opt/gt-obs`), or leftovers of one, it never overwrites anything silently. It shows what it found (version, running or stopped, data) and a menu:
+The installer also adds the `endpoint-manager` command (`/usr/local/bin/endpoint-manager`). After the first install, sign in to the server over SSH and type:
+
+```bash
+endpoint-manager
+```
+
+It asks for sudo by itself and shows what is installed (version, folder, running or not) and a numbered menu:
+
+```
+What would you like to do?
+  1) New install
+  2) Upgrade
+  3) Full installation wipe (not recoverable)
+  4) Validate the installation and generate a new super admin password
+  5) Add a user
+  6) Quit
+```
+
+1. **New install**: asks which release to install (newest first, from the GitHub releases) and runs that release's installer. When an installation is already there it asks first, then installs side by side (own folder, stack name, port and database volume); the existing one is not touched.
+2. **Upgrade**: shows the installed version and the newer published releases on GitHub, and you choose which one. That release is downloaded to a temporary folder (removed afterwards) and its installer upgrades in place: database dump and code copy first, then the new code, migrations and new settings, and an automatic roll back if the new version does not become healthy. Older versions are not offered, because database changes only go forward; to go back, use the safety copy the upgrade saves in `/var/backups/gt-edge-em`.
+3. **Full installation wipe (not recoverable)**: removes the containers, the database (users, records, audit trail), keys, settings, certificates, Desktop configs, the service and the encrypted volume. You must type `NUCLEAR WIPE <this host's name>`. A last safety dump is still written to `/var/backups/gt-edge-em` (root only) first; the installation itself cannot be undone, and paired Desktop apps must be enrolled again. `endpoint-manager` stays, so you can choose New install next.
+4. **Validate the installation and generate a new super admin password**: runs every health check with a PASS, FAIL or NOTE line each, then creates or resets the super admin and shows the new password once on your terminal. It is never written to a log.
+5. **Add a user**: asks the full name, email and role (1 admin, 2 auditor, 3 security), creates the user and shows a temporary password once.
+6. **Quit**.
+
+With two or more installations on the host, it asks which one. Everything works over plain SSH with no graphical session.
+
+For scripts, the same without the menu:
+
+| Command | Menu option |
+|---|---|
+| `endpoint-manager versions` | installed version and the published releases |
+| `endpoint-manager install [--version X] [-- <installer options>]` | 1 |
+| `endpoint-manager upgrade --version X\|latest --yes [--dir D]` | 2 |
+| `endpoint-manager wipe --confirm "NUCLEAR WIPE <host>" [--dir D]` | 3 |
+| `endpoint-manager validate [--email E] [--dir D]` (`check` for the health checks only) | 4 |
+| `endpoint-manager add-user --email E --role admin\|auditor\|security [--name "N"] [--dir D]` | 5 |
+
+`endpoint-manager help` lists them. The releases list comes from `https://api.github.com/repos/GT-Edge-AI/GT-Edge-Endpoint-Manager/releases` (published releases only, no drafts or pre-releases); if that cannot be read, the repository tags are used.
+
+### Running the installer again: the menu (0.6.6, same six choices since 0.6.7.1)
+
+If the installer finds an existing GT Edge Endpoint Manager (`/opt/gt-edge-em`, or any other folder with its stack) or an old GT Log Server (`/opt/gt-log`, `/opt/gt-obs`), or leftovers of one, it never overwrites anything silently. It shows what it found (version, running or stopped, data) and the same menu as `endpoint-manager`:
 
 1. **New install**: side by side. A fresh folder, stack name, port and database volume; the existing one is not touched. Or, when nothing is running, a clean install over leftovers.
-2. **Upgrade**: keeps all data. Backs up the database and settings first, replaces the code, applies migrations, adds new settings, rolls back if the new version does not become healthy. An old GT Log Server is migrated (see MIGRATION.md). If there is no super admin with a password, one is created and its password is shown once.
-3. **Nuclear wipe**: takes a backup first, then needs the typed phrase `NUCLEAR WIPE <this host's name>` (or `--confirm "NUCLEAR WIPE <host>"`), removes containers, volumes, encrypted volume, services and files, and installs cleanly (`--no-reinstall` to only remove).
+2. **Upgrade**: to the release this installer came with. Keeps all data. Backs up the database and settings first, replaces the code, applies migrations, adds new settings, rolls back if the new version does not become healthy. An old GT Log Server is migrated (see MIGRATION.md). If there is no super admin with a password, one is created and its password is shown once. (To choose a version, use `endpoint-manager`.)
+3. **Full installation wipe (not recoverable)**: takes a safety dump first, then needs the typed phrase `NUCLEAR WIPE <this host's name>` (or `--confirm "NUCLEAR WIPE <host>"`), removes containers, volumes, encrypted volume, services and files, and installs cleanly (`--no-reinstall` to only remove).
 4. **Validate and new super admin password**: runs `--validate`, then creates or resets the super admin and shows the password once. Also works when no admin exists. It never touches a user with another role.
+5. **Add a user**: email, full name and role.
+6. **Quit**.
+
+Desktop config files, Google Workspace sign-in and the Postgres connector are no longer in this menu (0.6.6 had them under "Other"); use their flags below.
 
 Non-interactive flags (they replace the menu; existing flags keep working):
 
@@ -74,7 +120,8 @@ Non-interactive flags (they replace the menu; existing flags keep working):
 | `--upgrade [--dir D]` | 2 |
 | `--wipe --confirm "NUCLEAR WIPE <host>" [--no-reinstall]` | 3 |
 | `--validate-and-reset-admin` | 4 |
-| `--validate`, `--reset-admin`, `--add-user`, `--desktop-config` (with `--require-send`), `--configure-sso`, `--migrate` | as before |
+| `--add-user <email> <admin\|auditor\|security> [name]` | 5 |
+| `--validate`, `--reset-admin`, `--desktop-config` (with `--require-send`), `--configure-sso`, `--postgres-connector`, `--migrate` | as before |
 
 Unattended runs with an existing install and no flag stop and print these flags instead of choosing for you.
 
