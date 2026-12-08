@@ -53,6 +53,8 @@ function loadConfig(rawEnv = process.env) {
     // PostgreSQL is the database (Tom, Dec 5 2026). Standard libpq URL, e.g. postgres://obs:secret@db:5432/obs
     databaseUrl: env.DATABASE_URL || env.OBS_DATABASE_URL || '',
     dbPoolMax: num(env.OBS_DB_POOL_MAX, 10),
+    // 0.6.7 Postgres connector: where reporting tools reach the database when the installer published it (for the connection string only)
+    pgConnectorHost: env.OBS_PG_CONNECTOR_HOST || '', pgConnectorPort: num(env.OBS_PG_CONNECTOR_PORT, 0) || null, pgConnectorAllow: env.OBS_PG_CONNECTOR_ALLOW || '',
     // In-flight encryption to Postgres: disable | require | verify-full (verify-full checks the server cert + hostname).
     dbSslMode: (env.OBS_DB_SSLMODE || 'require').toLowerCase(),
     dbSslCaFile: env.OBS_DB_SSL_CA_FILE || '',

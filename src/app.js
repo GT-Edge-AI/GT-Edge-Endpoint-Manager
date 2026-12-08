@@ -13,7 +13,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 const isPrivate = (a) => isLoopback(a) || /^(::ffff:)?(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a) || /^f[cd]/i.test(a);
 
-function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, deployment = null, profiles = null, integrity = null, log = () => {} }) {
+function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, deployment = null, profiles = null, integrity = null, pgConnector = null, log = () => {} }) {
   const started = Date.now();
   const buckets = new Map();   // per-key rate limit: { count, windowStart }
 
@@ -220,6 +220,13 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
   on('GET', '/api/sso', async (req) => { await need(req, 'admin'); return [200, await runtime.ssoView()]; });
   on('PUT', '/api/sso', async (req) => { const who = await need(req, 'admin'); return [200, await runtime.putSso(await readBody(req), who)]; });
   on('POST', '/api/sso/test', async (req) => { const who = await need(req, 'admin'); return [200, await runtime.testSso(await readBody(req), who)]; });
+  // ---- 0.6.7 Postgres connector (admin only): read-only roles on the reporting views; the connection string is shown once ----
+  const noStore = { 'cache-control': 'no-store' };
+  on('GET', '/api/pg-connector', async (req) => { await need(req, 'admin'); return [200, await pgConnector.view()]; });
+  on('PUT', '/api/pg-connector', async (req) => { const who = await need(req, 'admin'); const b = await readBody(req); return [200, await pgConnector.setEnabled(b.enabled === true, who)]; });
+  on('POST', '/api/pg-connector/roles', async (req) => { const who = await need(req, 'admin'); return [201, await pgConnector.createRole(await readBody(req), who), noStore]; });
+  on('POST', '/api/pg-connector/roles/:role/rotate', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await pgConnector.rotate(decodeURIComponent(p.role), who), noStore]; });
+  on('POST', '/api/pg-connector/roles/:role/revoke', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await pgConnector.revoke(decodeURIComponent(p.role), who)]; });
   // ---- log forwarding to SIEM / log-collection tools: every signed-in role may see the status (never credentials); changes need admin ----
   on('GET', '/api/forwarding', async (req) => { await need(req); return [200, await forwarding.view()]; });
   on('PUT', '/api/forwarding/:id', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await forwarding.put(p.id, await readBody(req), who)]; });
