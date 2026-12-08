@@ -67,7 +67,7 @@ new MutationObserver(() => labelTables($('main'))).observe(document.querySelecto
 function show(tab) {
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('main > section').forEach((s) => s.classList.toggle('hidden', s.id !== 'tab-' + tab));
-  ({ overview, metrics: () => metrics(true), conversations: () => conversations(true), models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
+  ({ overview, metrics: () => metrics(true), web: () => webActivity(webFilter), conversations: () => conversations(true), models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
 }
 
 async function overview() {
@@ -236,6 +236,35 @@ async function metrics(apply = true) {
 }
 autoRefresh({ root: '#met-auto', section: 'tab-metrics', form: '#met-filters', tick: () => metrics(false), isOpen: () => false });
 
+// ---- 0.6.7: web activity (web_resource_view events, WEB_VIEW_EVENT.md) with user, site, device, text and time filters ----
+let webFilter = {}; let webNext = null; let webTop = 0;
+const webRow = (x) => { const d = x.data || {}; return `<tr><td>${x.seq}</td><td class="nowrap">${esc(when(x.ts))}</td><td>${esc(x.actor || '')}</td><td>${shortId(x.device_id)}</td><td>${esc(x.name || d.host || '')}</td>
+  <td class="msg"><div class="clamp"><b>${esc(d.title || '')}</b>${d.title ? '<br>' : ''}<span class="muted small">${esc(d.url || x.message || '')}</span></div></td><td>${esc(d.source || '')}${d.ok === false ? ' <span class="pill error">failed</span>' : ''}</td></tr>`; };
+const webQuery = (f, extra = {}) => new URLSearchParams(Object.fromEntries(Object.entries({ ...f, type: 'event', kind: 'web_resource_view', ...extra }).filter(([, v]) => v !== '' && v != null)));
+function webFromForm() { const f = Object.fromEntries(new FormData($('#web-filters'))); for (const k of ['since', 'until']) if (f[k]) f[k] = new Date(f[k]).toISOString(); return f; }
+async function webFacets() {
+  const r = await api('GET', '/api/web-activity/facets');
+  const fill = (sel, first, items, label = (x) => x) => { const el = $(sel); const cur = el.value; el.innerHTML = `<option value="">${first}</option>` + items.map((x) => `<option value="${esc(x.value)}">${esc(label(x))} (${x.n})</option>`).join(''); el.value = cur; };
+  fill('#web-user', 'All users', r.users, (x) => x.value); fill('#web-site', 'All sites', r.sites, (x) => x.value); fill('#web-device', 'All devices', r.devices, (x) => x.label || x.value);
+}
+async function webActivity(f = {}, more = false) {
+  if (!more) { webFacets().then(() => { for (const [k, v] of Object.entries(f)) { const el = $(`#web-filters [name=${k}]`); if (el && el.tagName === 'SELECT') el.value = v; } }).catch(() => {}); }
+  const r = await api('GET', '/api/records?' + webQuery(f, { limit: 200, ...(more && webNext ? { beforeSeq: webNext } : {}) }));
+  webNext = r.nextBeforeSeq; $('#web-more').classList.toggle('hidden', !webNext);
+  if (!more) webTop = r.records.length ? Math.max(...r.records.map((x) => Number(x.seq))) : 0;
+  const rows = r.records.map(webRow).join(''); const tb = $('#web-table tbody');
+  if (more) tb.insertAdjacentHTML('beforeend', rows); else tb.innerHTML = rows || '<tr><td colspan="7" class="muted">No web activity matches. Desktop 4.3.72 and later send it when access logs are on.</td></tr>';
+}
+$('#web-filters').addEventListener('submit', (e) => { e.preventDefault(); webFilter = webFromForm(); webActivity(webFilter).catch((err) => alert(err.message)); });
+$('#web-more').addEventListener('click', () => webActivity(webFilter, true).catch((err) => alert(err.message)));
+$('#web-export').addEventListener('click', () => { location.href = '/api/export?' + webQuery(webFilter, { format: 'csv' }); });
+autoRefresh({ root: '#web-auto', section: 'tab-web', form: '#web-filters', tick: async () => {
+  const r = await api('GET', '/api/records?' + webQuery(webFilter, { limit: 200, ...(webTop ? { afterSeq: webTop } : {}) }));
+  if (!r.records.length) return; if (r.records.length >= 200) return webActivity(webFilter);
+  webTop = Math.max(webTop, ...r.records.map((x) => Number(x.seq))); const tb = $('#web-table tbody'); if (tb.querySelector('td.muted[colspan]')) tb.innerHTML = '';
+  prependRows(tb, r.records.map(webRow).join(''));
+}, isOpen: () => false });
+
 async function models() {
   const r = await api('GET', '/api/models');
   $('#models-table tbody').innerHTML = r.used.map((m) => `<tr><td><b>${esc(m.model)}</b></td><td>${esc(m.provider)}</td><td>${m.turns}</td><td>${m.users}</td><td>${m.devices}</td><td>${esc(when(m.first_used))}</td><td>${esc(when(m.last_used))}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No conversations yet.</td></tr>';
@@ -284,13 +313,29 @@ const hostHw = (d) => {
 const makeModel = (h) => (h.inv.make || h.inv.model ? `${esc([h.inv.make, h.inv.model].filter(Boolean).join(' '))}${h.inv.modelId ? `<div class="muted small">${esc(h.inv.modelId)}</div>` : ''}` : NA);
 const tempCell = (h) => { if (!h.temps.length) return NA; const hot = h.temps.reduce((a, b) => (b.celsius > a.celsius ? b : a)); return `${esc(hot.label || 'max')} ${Math.round(hot.celsius)}&deg;C${h.temps.length > 1 ? `<div class="muted small">${h.temps.length} sensors</div>` : ''}`; };
 const diskCell = (h) => { if (!h.disks.length) return NA; const main = h.disks.find((x) => x.path === '/' || /^[A-Z]:\\?$/i.test(x.path || '')) || h.disks.reduce((a, b) => (b.totalBytes > a.totalBytes ? b : a)); const p = Math.round((main.usedBytes / main.totalBytes) * 100); return `${p}% <span class="muted small">${esc(main.path || '')}</span>${h.disks.length > 1 ? `<div class="muted small">${h.disks.length} disks</div>` : ''}`; };
+// 0.6.7: WAN IP and EU mode (EU_MODE_CONTRACT.md). The badge shows when this server rejected a host that switched to EU mode.
+const MOVED_EU = 'Moved to EU mode, needs EU Endpoint Manager';
+const modeBadge = (d) => (d.moved_to_eu_at ? `<div><span class="pill bad" title="Since ${esc(when(d.moved_to_eu_at))}. ${esc(String(d.eu_rejected || 0))} pushes refused.">${MOVED_EU}</span></div>` : d.data_mode ? `<div><span class="pill">${esc(String(d.data_mode).toUpperCase())} mode${d.data_country ? ' · ' + esc(d.data_country) : ''}</span></div>` : '');
+const ipRows = (h) => h.map((x) => `<tr><td class="nowrap">${esc(when(x.ts))}</td><td>${x.source === 'em' ? 'Seen by this server' : 'Reported by the host'}</td><td><code>${esc(x.ip)}</code></td><td>${x.prev_ip ? `<code>${esc(x.prev_ip)}</code>` : '<span class="muted">first seen</span>'}</td></tr>`).join('');
+const modeRows = (h) => h.map((x) => `<tr><td>${x.seq}</td><td class="nowrap">${esc(when(x.ts))}</td><td>${esc(x.actor || '')}</td><td>${esc(modeTxt(x.from))}</td><td>${esc(modeTxt(x.to))}</td><td>${esc(x.reason || '')}</td></tr>`).join('');
+const modeTxt = (m) => (!m ? '' : typeof m === 'string' ? m : [m.mode && String(m.mode).toUpperCase(), m.country].filter(Boolean).join(' · '));
+function wanSection(d) {
+  const eu = d.moved_to_eu_at ? `<p class="notice"><span class="pill bad">${MOVED_EU}</span> Since ${esc(when(d.moved_to_eu_at))}. This server refused ${esc(String(d.eu_rejected || 0))} pushes from it${d.eu_last_rejected_at ? `, the last ${esc(ago(d.eu_last_rejected_at))}` : ''}. The host keeps its data and should be connected to an Endpoint Manager in the EU. It clears by itself if the host leaves EU mode.</p>` : '';
+  return `<h4>WAN IP and data mode</h4>${eu}<div class="kv">
+    <span class="muted">WAN IP seen by this server</span><span>${d.last_ip ? `<code>${esc(d.last_ip)}</code>` : NA}</span>
+    <span class="muted">WAN IP reported by the host</span><span>${d.wan_ip_reported ? `<code>${esc(d.wan_ip_reported)}</code>${d.wan_ip_source ? ` <span class="muted small">(${esc(d.wan_ip_source)})</span>` : ''}` : NA}</span>
+    <span class="muted">IP changes</span><span>${esc(String(d.ip_changes || 0))}</span>
+    <span class="muted">Data mode</span><span>${d.data_mode ? esc(String(d.data_mode).toUpperCase()) : NA}${d.data_country ? ' · ' + esc(d.data_country) : ''}</span></div>
+    <h4>WAN IP history</h4>${d.ipHistory && d.ipHistory.length ? `<table class="ip-history"><thead><tr><th>Time</th><th>Source</th><th>IP</th><th>Previous IP</th></tr></thead><tbody>${ipRows(d.ipHistory)}</tbody></table>` : '<p class="muted">No WAN IP recorded yet.</p>'}
+    <h4>Country and mode changes</h4>${d.modeChanges && d.modeChanges.length ? `<table class="mode-events"><thead><tr><th>#</th><th>Time</th><th>Who</th><th>From</th><th>To</th><th>Reason</th></tr></thead><tbody>${modeRows(d.modeChanges)}</tbody></table>` : '<p class="muted">No country or mode changes reported.</p>'}`;
+}
 async function devices() {
   const { devices: ds } = await api('GET', '/api/devices');
   $('#device-filter').innerHTML = '<option value="">All devices</option>' + ds.map((d) => `<option value="${esc(d.id)}">${esc(d.name || d.hostname || d.id)}</option>`).join('');
   $('#devices-table tbody').innerHTML = ds.map((d) => {
     const s = d.system || {}; const eng = s.engines ? Object.entries(s.engines).map(([k, v]) => `<span class="pill ${v && v.running ? 'ok' : ''}">${esc(k)} ${v && v.running ? 'up' : 'down'}</span>`).join(' ') : '';
     const hw = hostHw(d); const mem = hw.mt ? Math.round((hw.mt.usedBytes / hw.mt.totalBytes) * 100) + '%' : '';
-    return `<tr class="click" data-id="${esc(d.id)}"><td><b>${esc(d.name || d.hostname || d.id)}</b><div class="muted small">${esc(d.id)}</div></td><td>${makeModel(hw)}</td><td>${hw.inv.serial ? `<code>${esc(hw.inv.serial)}</code>` : NA}</td><td>${esc(d.app_name || '')} ${esc(d.app_version || '')}</td><td>${esc(d.os || (s.os && [s.os.name, s.os.version].join(' ')) || d.platform || '')}</td><td>${eng}</td>
+    return `<tr class="click" data-id="${esc(d.id)}"><td><b>${esc(d.name || d.hostname || d.id)}</b><div class="muted small">${esc(d.id)}</div>${d.last_ip || d.wan_ip_reported ? `<div class="muted small">WAN ${esc(d.wan_ip_reported || d.last_ip)}${d.ip_changes ? ` · ${esc(String(d.ip_changes))} changes` : ''}</div>` : ''}${modeBadge(d)}</td><td>${makeModel(hw)}</td><td>${hw.inv.serial ? `<code>${esc(hw.inv.serial)}</code>` : NA}</td><td>${esc(d.app_name || '')} ${esc(d.app_version || '')}</td><td>${esc(d.os || (s.os && [s.os.name, s.os.version].join(' ')) || d.platform || '')}</td><td>${eng}</td>
       <td>${[hw.cpu != null ? Math.round(hw.cpu) + '%' : '', mem].filter(Boolean).join(' / ') || NA}</td><td>${tempCell(hw)}</td><td>${diskCell(hw)}</td><td>${backlogText(d.backlog)}</td><td>${d.errors_24h ? `<span class="pill error">${d.errors_24h}</span>` : '0'}</td><td title="${esc(when(d.last_seen))}">${esc(ago(d.last_seen))}</td><td>${d.key_revoked_at ? '<span class="pill bad">revoked</span>' : esc(d.key_name || '')}</td></tr>`;
   }).join('') || '<tr><td colspan="13" class="muted">No devices yet. Issue an API key and enter it in GT Edge Desktop.</td></tr>';
   $$('#devices-table tr.click').forEach((tr) => tr.addEventListener('click', () => deviceDetail(tr.dataset.id)));
@@ -313,8 +358,10 @@ async function deviceDetail(id) {
     <span class="muted">Disks</span><span>${esc((s.disks || []).map((x) => `${x.path} ${bytes(x.free)} free of ${bytes(x.total)}`).join(', '))}</span>
     <span class="muted">First / last seen</span><span>${esc(when(d.first_seen))} / ${esc(when(d.last_seen))} from ${esc(d.last_ip || '')}</span>
     <span class="muted">Metrics</span><span>${esc(d.metrics.map((m) => `${m.name} (${m.n})`).join(', ') || 'none')}</span></div>
-    <p><button class="btn small" id="dev-logs">Show this device's records</button></p><pre>${esc(JSON.stringify(s, null, 2))}</pre>`;
+    ${wanSection(d)}
+    <p><button class="btn small" id="dev-logs">Show this device's records</button> <button class="btn small" id="dev-web">Show this device's web activity</button></p><pre>${esc(JSON.stringify(s, null, 2))}</pre>`;
   $('#dev-logs').addEventListener('click', () => { $('#filters [name=device]').value = id; lastFilter = { device: id }; show('records'); });
+  $('#dev-web').addEventListener('click', () => { webFilter = { device: id }; show('web'); });
 }
 
 function filterFromForm() {

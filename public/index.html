@@ -64,6 +64,7 @@
     <nav id="tabs" aria-label="Sections">
       <button data-tab="overview" class="active">Overview</button>
       <button data-tab="metrics">Metrics</button>
+      <button data-tab="web">Web activity</button>
       <button data-tab="conversations">Conversations</button>
       <button data-tab="models">Models</button>
       <button data-tab="devices">Devices</button>
@@ -103,6 +104,23 @@
         <span class="autorefresh" id="met-auto"><span class="dot"></span><span class="label">Auto-refresh 10s</span><span class="state muted small"></span><button class="btn small" type="button" data-pause>Pause</button></span>
       </form>
       <div id="met-body"></div>
+    </section>
+
+    <section id="tab-web" class="hidden">
+      <form id="web-filters" class="card filters">
+        <input name="q" placeholder="Search page titles and addresses">
+        <select name="actor" id="web-user" aria-label="User"><option value="">All users</option></select>
+        <select name="name" id="web-site" aria-label="Site"><option value="">All sites</option></select>
+        <select name="device" id="web-device" aria-label="Device"><option value="">All devices</option></select>
+        <label>From <input name="since" type="datetime-local"></label>
+        <label>To <input name="until" type="datetime-local"></label>
+        <button class="btn primary" type="submit">Search</button>
+        <button class="btn" type="button" id="web-export">Export CSV</button>
+        <span class="autorefresh" id="web-auto"><span class="dot"></span><span class="label">Auto-refresh 10s</span><span class="state muted small"></span><button class="btn small" type="button" data-pause>Pause</button></span>
+      </form>
+      <div class="card"><p class="muted small">Web pages that managed GT Edge Desktop apps opened: page title, address, site and user. Metadata only, never page content. Secret-looking values in addresses are masked when they arrive.</p>
+        <table id="web-table"><thead><tr><th>#</th><th>Time</th><th>User</th><th>Device</th><th>Site</th><th>Page</th><th>How opened</th></tr></thead><tbody></tbody></table>
+        <button id="web-more" class="btn hidden">Load older</button></div>
     </section>
 
     <section id="tab-conversations" class="hidden">

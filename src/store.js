@@ -546,6 +546,13 @@ function createStore(db, cipher, cfg, redactor) {
     const modeChanges = (await db.all("SELECT seq, ts, actor, data FROM records WHERE device_id = $1 AND type = 'event' AND kind = 'system' AND name = 'country_mode_change' ORDER BY seq DESC LIMIT 50", [id])).map((r) => { const x = safeJson(dec(r.data)) || {}; return { seq: Number(r.seq), ts: r.ts, actor: r.actor, from: x.from || null, to: x.to || null, reason: x.reason || null }; });
     return { ...d, metrics: metrics.map((m) => ({ ...m, n: Number(m.n) })), ipHistory, modeChanges };
   }
+  // 0.6.7: choices for the Web activity filters (last 90 days, top 200 each). Counts and names only.
+  async function webFacets() {
+    const W = "type = 'event' AND kind = 'web_resource_view' AND ts > now() - interval '90 days'";
+    const top = (col) => db.all(`SELECT ${col} AS value, count(*)::int AS n FROM records WHERE ${W} AND ${col} IS NOT NULL GROUP BY ${col} ORDER BY n DESC LIMIT 200`);
+    const devs = await top('device_id'); const names = Object.fromEntries((await db.all('SELECT id, coalesce(name, hostname, id) AS label FROM devices')).map((d) => [d.id, d.label]));
+    return { users: await top('actor'), sites: await top('name'), devices: devs.map((d) => ({ ...d, label: names[d.value] || d.value })) };
+  }
   async function metricSeries(deviceId, name, sinceHours = 24) {
     const rows = await db.all(`SELECT ts, value FROM records WHERE device_id = $1 AND type = 'metric' AND name = $2 AND ts > now() - ($3 || ' hours')::interval ORDER BY ts LIMIT 5000`, [deviceId, name, String(Number(sinceHours) || 24)]);
     return rows;
@@ -694,7 +701,7 @@ function createStore(db, cipher, cfg, redactor) {
     return { ok: true, ...res, cutoff };
   }
 
-  return { traffic, cipher, setArchive, setForwardGuard, dec, retentionCutoff, conversations, conversation, models, canSeeContent, ingest, findKey, createKey, listKeys, revokeKey, renameKey, rotateKey, search, devices, device, metricSeries, overview, verify, exportRecords, getSettings, putSettings, purge, audit, append };
+  return { traffic, cipher, setArchive, setForwardGuard, dec, retentionCutoff, conversations, conversation, models, canSeeContent, ingest, findKey, createKey, listKeys, revokeKey, renameKey, rotateKey, search, devices, device, webFacets, metricSeries, overview, verify, exportRecords, getSettings, putSettings, purge, audit, append };
 }
 
 function httpErr(status, message) { const e = new Error(message); e.status = status; return e; }
