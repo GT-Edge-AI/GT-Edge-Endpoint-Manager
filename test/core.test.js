@@ -33,7 +33,7 @@ test('ingest a Desktop payload and dedupe a resend', async () => {
   const p = sample('dev-1');
   const r = await s.api('POST', '/v1/ingest', p, { authorization: 'Bearer ' + key });
   assert.equal(r.status, 200, r.text);
-  assert.deepEqual(r.body.accepted, { conversations: 2, events: 8, logs: 1, metrics: 1, system: 1 });
+  assert.deepEqual(r.body.accepted, { conversations: 2, events: 8, logs: 1, metrics: 1, system: 1, hostInventory: 0, telemetry: 0 });   // 0.6.7: host inventory and telemetry counts
   assert.equal(r.body.stored, 13); assert.equal(r.body.rejected.length, 0);
   assert.deepEqual(r.body.ignored, {});
   const again = await s.api('POST', '/v1/ingest', p, { authorization: 'Bearer ' + key });

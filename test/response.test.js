@@ -33,8 +33,8 @@ test('Desktop shape (events, kind conversation, userPrompt + modelResponse) stor
 test('console: Response column, response in the opened record, 10 second auto-refresh with a pause toggle', () => {
   const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8'); const js = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
   assert.match(html, /<th>Prompt<\/th><th>Response<\/th>/);
-  assert.equal((html.match(/Auto-refresh 10s/g) || []).length, 2, 'conversations and records screens');
-  assert.equal((html.match(/data-pause/g) || []).length, 2);
+  assert.equal((html.match(/Auto-refresh 10s/g) || []).length, 4, 'conversations and records screens, plus Metrics and Web activity (0.6.7)');
+  assert.equal((html.match(/data-pause/g) || []).length, 4);
   assert.match(js, /AUTO_MS = 10000/); assert.match(js, /paused while typing/); assert.match(js, /paused while a record is open/);
   assert.match(js, /afterSeq/, 'refresh adds only newer rows, so filters, scroll and opened records stay');
   assert.match(js, /<b>model:<\/b> \$\{esc\(d\.response\)\}/);

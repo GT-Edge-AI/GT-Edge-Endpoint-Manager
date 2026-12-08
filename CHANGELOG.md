@@ -4,6 +4,42 @@ Called GT Log Server up to 0.6.4. Repository: https://github.com/GT-Edge-AI/GT-E
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
 
+## 0.6.7
+
+### Scope
+
+Visibility and control for managed fleets: a Metrics page, host hardware and telemetry, WAN IP history and EU mode screens, a Web activity view, the full set of GT Edge Desktop SIEM connectors on their own page, a model and provider allow list, config push with per-host encrypted provider keys, an "Ask the logs" chatbot, and a read-only Postgres connector for reporting tools.
+
+### Changes
+
+- **Metrics page.** Traffic over time (turns, web views, events, logs, active users) by hour, day, week or a custom range, with top users, devices, models and sites, user and device filters and a 10 second refresh. Counts only, never text.
+- **Host hardware and telemetry.** Make and model, serial, temperatures and disk use in the connected-hosts table and host detail (`host_inventory`, `telemetry` from Desktop).
+- **WAN IP history and EU mode.** Each host's public IP history (as seen by the server and as reported), country-mode change events, and a "Moved to EU mode" badge when a host has switched to EU data mode and needs an EU Endpoint Manager. US servers reject EU-mode data and show the rejections. Region and `isEu` are in signed configs. Contract: EU_MODE_CONTRACT.md.
+- **Web activity.** A Web activity tab for `web_resource_view` events with filters (text, user, site, device, from, to), 10 second refresh and CSV export.
+- **SIEM connectors page.** A top-level "SIEM connectors" tab with the same ten connectors as GT Edge Desktop and their official logos: Splunk, Datadog, Sumo Logic, IBM QRadar, Elastic, Microsoft Sentinel, Google SecOps (Chronicle), CrowdStrike Falcon LogScale, syslog and webhook. New in this release: Microsoft Sentinel (Logs Ingestion API through an Entra app and a DCR, with the Desktop's columns so one table holds both), Google SecOps (service account, unstructured log entries) and CrowdStrike Falcon LogScale (HEC ingest), with the same payloads as Desktop. Each connector has on/off, test send, record-type filter, batching, retry with back-off, delivery status, encrypted and masked credentials, and an audit entry for every change.
+- **Allow list.** Approved model families or exact models and approved inference providers, set per endpoint profile (or per Desktop config without a profile) and delivered in the signed profile, config and enrollment answer. Off and empty by default: nothing is restricted until an admin turns it on, and there is no built-in list. Chinese-origin model families cannot be approved. Docs: docs/ALLOWLIST.md.
+- **Config push.** Approved inference endpoints, agent templates and provider API keys sent to Desktop hosts on check-in, assigned to all hosts, users, hosts or groups with excludes. Hosts register an X25519 key; provider keys are encrypted at rest, masked, never returned or logged, and delivered only wrapped to that host's key (X25519 + HKDF-SHA256 + AES-256-GCM, bound to host, key, version and provider). Rotate and revoke, with revoked keys listed until the host confirms removal. The push is signed with the config signing key and gated by the host's allow list; skipped items show the reason. Docs: docs/CONFIG_PUSH.md.
+- **Ask the logs.** A chatbot for auditors and admins that answers questions about the records. The model never writes SQL: it can only call three fixed read-only lookups (search records, count records, list devices) with whitelisted fields, at most 50 rows per lookup and 200 per question; conversation text is never given to it. Answers cite row ids, unverified citations are flagged, and every question and lookup is in the admin audit log. Providers: external (any OpenAI-compatible API, encrypted key), on your network (Ollama or OpenAI-compatible, with test connection and model list) or on this server. The console states where the data goes. No default limits. Docs: docs/ASK_THE_LOGS.md.
+- **Postgres connector.** Read-only database roles for Power BI, Tableau, Metabase, Grafana or Excel, limited to curated reporting views (records, conversations, events, web activity, metrics, logs, admin audit, hosts, host IP history; no encrypted contents, no sign-in, key or settings tables). The connection string is shown once; rotate and revoke; turning the connector off locks every role and closes its sessions. Installer option `--postgres-connector` (or the menu) exposes Postgres with TLS 1.3, SCRAM-SHA-256 and an optional source-IP allow list. Off until enabled. Docs: docs/POSTGRES_CONNECTOR.md.
+
+### Security and audit impact
+
+- New audit kinds: `allowlist.update`, `endpoint.*`, `template.*`, `provider_key.*` (create, rotate, update, revoke, purge, deliver), `assignment.update`, `group.*`, `host_key.register`, `push.keys_removed`, `logchat.config`, `logchat.test`, `logchat.ask`, `logchat.query`, `pg_connector.*`. Secrets (provider keys, model API keys, connector passwords, SIEM credentials) are never written to the audit log, logs or exports.
+- Provider keys and the chatbot key are encrypted with the server master key. Connector role passwords are stored only as SCRAM verifiers generated in the server.
+- "Ask the logs" with an external provider sends questions and looked-up rows (never conversation text) to that provider; the console says so.
+
+### Compatibility
+
+- Version `0.6.7`. Upgrade with the installer menu (Upgrade) or `--upgrade`. Migrations 015 to 020 run automatically.
+- `/v1/profile` is unchanged for hosts with nothing pushed. With config push, the answer adds `push` and `pushSignature` and the ETag becomes `"<profile version>.<push version>"`.
+- Desktop support for the allow list, config push and EU mode ships in GT Edge Desktop; older Desktop builds ignore the new fields.
+
+### Known limitations
+
+- Ask the logs and the Metrics page read local storage only; records already archived to object storage are not included yet.
+- Config push and the allow list were tested against the contracts with a simulated host, not a released Desktop build.
+- The SIEM connectors were tested against local mock receivers, not live vendor accounts.
+
 ## 0.6.6.1
 
 ### Scope
