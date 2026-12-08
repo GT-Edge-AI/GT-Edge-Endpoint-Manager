@@ -67,7 +67,7 @@ new MutationObserver(() => labelTables($('main'))).observe(document.querySelecto
 function show(tab) {
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('main > section').forEach((s) => s.classList.toggle('hidden', s.id !== 'tab-' + tab));
-  ({ overview, conversations, models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
+  ({ overview, conversations: () => conversations(true), models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
 }
 
 async function overview() {
@@ -88,21 +88,69 @@ async function overview() {
 
 // ---- conversations: prompt and response with the model used ----
 const firstText = (d) => { const m = (d.messages || []).filter((x) => x.role === 'user').pop() || (d.messages || [])[0]; return m ? m.content : ''; };
-let convBefore = null;
-function convFilter() { const f = Object.fromEntries(new FormData($('#conv-filters')).entries()); for (const k of ['since', 'until']) if (f[k]) f[k] = new Date(f[k]).toISOString(); return Object.fromEntries(Object.entries(f).filter(([, v]) => v)); }
-$('#conv-filters').addEventListener('submit', (e) => { e.preventDefault(); conversations().catch((err) => alert(err.message)); });
-$('#conv-export').addEventListener('click', () => { const q = new URLSearchParams({ ...convFilter(), type: 'conversation', format: 'csv' }); location.href = '/api/export?' + q; });
-async function conversations() {
-  const r = await api('GET', '/api/conversations?' + new URLSearchParams({ ...convFilter(), limit: 100 }));
-  $('#conv-table tbody').innerHTML = r.turns.map((x) => { const d = x.data || {}; return `<tr class="click" data-c="${esc(x.conversation_id)}"><td>${x.seq}</td><td>${esc(when(x.ts))}</td><td>${esc(x.actor || '')}</td><td>${esc(x.device_id)}</td><td><b>${esc(x.model || '')}</b></td><td>${esc(x.provider || '')}</td><td class="muted small">${esc(x.conversation_id || '')}</td><td class="msg">${d.contentHidden ? '<span class="muted">content hidden for your role</span>' : esc(firstText(d).slice(0, 140))}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">No conversations recorded.</td></tr>';
-  $$('#conv-table tr.click').forEach((tr) => tr.addEventListener('click', () => convDetail(tr.dataset.c)));
+// 0.6.6: one small helper keeps a screen fresh. Every 10 seconds it asks for rows newer than the newest one on screen and adds them on top, so filters, search text,
+// scroll position, older rows and opened records stay exactly as they are. It waits while the user types in search, while a record is open, while the tab is hidden, or when paused.
+const AUTO_MS = 10000; const autoPaused = () => localStorage.getItem('em-autorefresh-paused') === '1';
+function autoRefresh({ root, section, form, tick, isOpen }) {
+  const box = $(root); const state = box.querySelector('.state'); const btn = box.querySelector('[data-pause]'); let busy = false; let lastOk = null;
+  const why = () => {
+    if (autoPaused()) return 'paused';
+    if ($('#' + section).classList.contains('hidden')) return 'hidden';
+    if (document.hidden) return 'tab in background';
+    const f = $(form); if (f.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return 'paused while typing';
+    if (isOpen()) return 'paused while a record is open';
+    return '';
+  };
+  const paint = () => { const w = why(); box.classList.toggle('paused', !!w && w !== 'hidden'); btn.textContent = autoPaused() ? 'Resume' : 'Pause'; state.textContent = (w && w !== 'hidden' ? '· ' + w : lastOk ? '· updated ' + lastOk : ''); };
+  btn.addEventListener('click', () => { localStorage.setItem('em-autorefresh-paused', autoPaused() ? '0' : '1'); $$('.autorefresh').forEach((x) => x.dispatchEvent(new Event('repaint'))); });
+  box.addEventListener('repaint', paint);
+  setInterval(async () => {
+    paint(); if (why() || busy) return; busy = true;
+    try { await tick(); lastOk = new Date().toLocaleTimeString(); } catch (_) { /* a missed refresh is silent; the next one tries again */ } finally { busy = false; paint(); }
+  }, AUTO_MS);
+  document.addEventListener('visibilitychange', paint); $(form).addEventListener('focusin', paint); $(form).addEventListener('focusout', () => setTimeout(paint, 0));
+  return paint;
 }
+// new rows go on top; if the page is scrolled down, shift it by the height added so the rows being read do not move
+function prependRows(tbody, html) {
+  if (!html) return; const before = document.documentElement.scrollHeight; const y = window.scrollY;
+  tbody.insertAdjacentHTML('afterbegin', html);
+  if (y > 0) window.scrollTo(0, y + (document.documentElement.scrollHeight - before));
+}
+
+const respPreview = (d) => d.contentHidden ? '<span class="muted">content hidden for your role</span>' : d.response == null ? '<span class="muted">none recorded</span>' : d.response === '' ? '<span class="muted">(empty)</span>' : esc(String(d.response).slice(0, 140));
+const convRow = (x) => { const d = x.data || {}; return `<tr class="click" data-seq="${esc(x.seq)}" data-c="${esc(x.conversation_id)}"><td>${x.seq}</td><td>${esc(when(x.ts))}</td><td>${esc(x.actor || '')}</td><td>${esc(x.device_id)}</td><td><b>${esc(x.model || '')}</b></td><td>${esc(x.provider || '')}</td><td class="muted small">${esc(x.conversation_id || '')}</td><td class="msg">${d.contentHidden ? '<span class="muted">content hidden for your role</span>' : esc(firstText(d).slice(0, 140))}</td><td class="msg turn-resp">${respPreview(d)}</td></tr>`; };
+let convApplied = {}; let convTop = 0;
+function convFilter() { const f = Object.fromEntries(new FormData($('#conv-filters')).entries()); for (const k of ['since', 'until']) if (f[k]) f[k] = new Date(f[k]).toISOString(); return Object.fromEntries(Object.entries(f).filter(([, v]) => v)); }
+$('#conv-filters').addEventListener('submit', (e) => { e.preventDefault(); conversations(true).catch((err) => alert(err.message)); });
+$('#conv-export').addEventListener('click', () => { const q = new URLSearchParams({ ...convFilter(), type: 'conversation', format: 'csv' }); location.href = '/api/export?' + q; });
+const wireConvRows = (root) => root.querySelectorAll('tr.click').forEach((tr) => { tr.onclick = () => convDetail(tr.dataset.c); });
+// apply = true: run the filters now on the form (Search button, opening the tab); otherwise reload with the filters already applied
+async function conversations(apply = true) {
+  if (apply) convApplied = convFilter();
+  const r = await api('GET', '/api/conversations?' + new URLSearchParams({ ...convApplied, limit: 100 }));
+  convTop = r.turns.length ? Math.max(...r.turns.map((x) => Number(x.seq))) : 0;
+  $('#conv-table tbody').innerHTML = r.turns.map(convRow).join('') || '<tr><td colspan="9" class="muted">No conversations recorded.</td></tr>';
+  wireConvRows($('#conv-table tbody'));
+}
+async function conversationsRefresh() {
+  if (convApplied.q) { return; }   // a text search is a snapshot: rows are only added by pressing Search
+  const r = await api('GET', '/api/conversations?' + new URLSearchParams({ ...convApplied, ...(convTop ? { afterSeq: convTop } : {}), limit: 100 }));
+  if (!r.turns.length) return;
+  if (r.turns.length >= 100) return conversations(false);   // more than a page arrived: reload the first page instead of leaving a gap
+  convTop = Math.max(convTop, ...r.turns.map((x) => Number(x.seq)));
+  const tb = $('#conv-table tbody'); if (tb.querySelector('td.muted[colspan]')) tb.innerHTML = '';
+  prependRows(tb, r.turns.map(convRow).join('')); wireConvRows(tb);
+}
+autoRefresh({ root: '#conv-auto', section: 'tab-conversations', form: '#conv-filters', tick: conversationsRefresh, isOpen: () => !$('#conv-detail').classList.contains('hidden') });
 async function convDetail(id) {
   const r = await api('GET', '/api/conversations/' + encodeURIComponent(id)); const el = $('#conv-detail'); el.classList.remove('hidden');
-  el.innerHTML = `<h3>Thread <code>${esc(id)}</code></h3>` + r.turns.map((t) => { const d = t.data || {}; const m = d.model || {};
+  el.innerHTML = `<h3>Thread <code>${esc(id)}</code> <button class="btn small" type="button" id="conv-close" style="float:right">Close</button></h3>` + r.turns.map((t) => { const d = t.data || {}; const m = d.model || {};
     return `<div class="turn"><div class="muted small">#${t.seq} · ${esc(when(t.ts))} · ${esc(t.actor || '')} · device ${esc(t.device_id)} · model <b>${esc(m.id || t.model)}</b> (${esc(m.provider || t.provider || '')}${m.engine ? ', ' + esc(m.engine) : ''}) · ${d.totalTokens != null ? d.totalTokens + ' tokens' : ''} ${d.ok === false ? '<span class="pill bad">failed</span>' : ''}</div>`
       + (d.contentHidden ? '<p class="muted">Content hidden for your role.</p>' : (d.messages || []).map((x) => `<pre><b>${esc(x.role)}:</b> ${esc(x.content)}</pre>`).join('') + (d.response != null ? `<pre><b>model:</b> ${esc(d.response)}</pre>` : '<p class="muted">No response recorded.</p>'))
       + `<div class="muted small">prompt sha256 <code>${esc(d.promptSha256 || '')}</code> · response sha256 <code>${esc(d.responseSha256 || '')}</code> · record hash <code>${esc(t.hash)}</code></div></div>`; }).join('<hr>');
+  $('#conv-close').addEventListener('click', () => { el.classList.add('hidden'); el.innerHTML = ''; $('#conv-auto').dispatchEvent(new Event('repaint')); });
+  $('#conv-auto').dispatchEvent(new Event('repaint'));
   el.scrollIntoView({ behavior: 'smooth' });
 }
 
@@ -166,16 +214,29 @@ $('#filters').addEventListener('submit', (e) => { e.preventDefault(); lastFilter
 $$('[data-export]').forEach((b) => b.addEventListener('click', () => { const q = new URLSearchParams({ ...filterFromForm(), format: b.dataset.export }); location.href = '/api/export?' + q; }));
 $('#more').addEventListener('click', () => records(lastFilter, true));
 const levelCell = (r) => (r.level ? `<span class="pill ${esc(r.level)}">${esc(r.level)}</span>` : esc(r.kind || ''));
+const recRows = (x) => `<tr class="click" title="Click for details"><td>${x.seq}</td><td>${esc(when(x.ts))}</td><td>${esc(x.device_id)}</td><td>${esc(x.type)}</td><td>${levelCell(x)}</td><td>${esc(x.name || '')}</td><td class="msg">${esc(x.message || (x.value != null ? x.value + (x.data && x.data.unit ? ' ' + x.data.unit : '') : ''))}</td></tr>
+    <tr class="hidden"><td></td><td colspan="6"><pre>${esc(JSON.stringify({ ...x.data, _hash: x.hash, _prev_hash: x.prev_hash, _received_at: x.received_at }, null, 2))}</pre></td></tr>`;
+let recTop = 0;
+const wireRecRows = () => $$('#records-table tr.click').forEach((tr) => { tr.onclick = () => { tr.nextElementSibling.classList.toggle('hidden'); $('#rec-auto').dispatchEvent(new Event('repaint')); }; });
 async function records(f, more) {
   if (!$('#device-filter').options.length || $('#device-filter').options.length < 2) devices().catch(() => {});
   const q = new URLSearchParams({ ...f, limit: 200, ...(more && nextBefore ? { beforeSeq: nextBefore } : {}) });
   const r = await api('GET', '/api/records?' + q);
   nextBefore = r.nextBeforeSeq; $('#more').classList.toggle('hidden', !nextBefore);
-  const rows = r.records.map((x) => `<tr class="click" title="Click for details"><td>${x.seq}</td><td>${esc(when(x.ts))}</td><td>${esc(x.device_id)}</td><td>${esc(x.type)}</td><td>${levelCell(x)}</td><td>${esc(x.name || '')}</td><td class="msg">${esc(x.message || (x.value != null ? x.value + (x.data && x.data.unit ? ' ' + x.data.unit : '') : ''))}</td></tr>
-    <tr class="hidden"><td></td><td colspan="6"><pre>${esc(JSON.stringify({ ...x.data, _hash: x.hash, _prev_hash: x.prev_hash, _received_at: x.received_at }, null, 2))}</pre></td></tr>`).join('');
+  if (!more) recTop = r.records.length ? Math.max(...r.records.map((x) => Number(x.seq))) : 0;
+  const rows = r.records.map(recRows).join('');
   const tb = $('#records-table tbody'); if (more) tb.insertAdjacentHTML('beforeend', rows); else tb.innerHTML = rows || '<tr><td colspan="7" class="muted">Nothing matches.</td></tr>';
-  $$('#records-table tr.click').forEach((tr) => { tr.onclick = () => tr.nextElementSibling.classList.toggle('hidden'); });
+  wireRecRows();
 }
+async function recordsRefresh() {
+  const r = await api('GET', '/api/records?' + new URLSearchParams({ ...lastFilter, ...(recTop ? { afterSeq: recTop } : {}), limit: 200 }));
+  if (!r.records.length) return;
+  if (r.records.length >= 200) return records(lastFilter);   // more than a page arrived: reload the first page instead of leaving a gap
+  recTop = Math.max(recTop, ...r.records.map((x) => Number(x.seq)));
+  const tb = $('#records-table tbody'); if (tb.querySelector('td.muted[colspan]')) tb.innerHTML = '';
+  prependRows(tb, r.records.map(recRows).join('')); wireRecRows();
+}
+autoRefresh({ root: '#rec-auto', section: 'tab-records', form: '#filters', tick: recordsRefresh, isOpen: () => !!document.querySelector('#records-table tr:not(.click):not(.hidden) pre') });
 
 async function audit() {
   const r = await api('GET', '/api/audit?limit=500');
@@ -232,6 +293,7 @@ function editProfile(p) {
       ${[['documents', 'My documents'], ['serverDocuments', 'Server documents'], ['webSearch', 'Web search (US Business only)'], ['imageGeneration', 'Image generation'], ['videoGeneration', 'Video generation'], ['agents', 'Agents'], ['customLogo', 'Own logo']].map(([k, l]) => chk('f_' + k, '1', l, v.features[k] ? 'checked' : '')).join('')}
       ${[['enabled', 'Send telemetry'], ['conversations', 'Conversations'], ['systemEvents', 'System events'], ['accessLogs', 'Access logs'], ['modelChanges', 'Model changes']].map(([k, l]) => chk('t_' + k, '1', l, v.telemetry[k] ? 'checked' : '')).join('')}
       ${chk('lockSettings', '1', 'Users cannot change these settings in Desktop', v.lockSettings ? 'checked' : '')}
+      ${chk('requireSend', '1', 'Require conversations be sent (locks the send toggle, server, key, fingerprint and every What to send choice)', v.send && v.send.required ? 'checked' : '')}
       ${chk('budgetHardStop', '1', 'Stop at the budget', v.limits.budgetHardStop ? 'checked' : '')}</div></fieldset>
     <label class="field">Notes<input name="notes" maxlength="500" value="${esc(v.notes || '')}"></label>
     <div class="row-end"><button class="btn" type="button" data-act="cancel">Cancel</button> <button class="btn primary" type="submit">${p ? 'Save new version' : 'Create profile'}</button></div>
@@ -239,6 +301,9 @@ function editProfile(p) {
   const f = $('#prof-form'); f.scrollIntoView({ block: 'start' });
   f.pfilter.addEventListener('input', () => { const q = f.pfilter.value.toLowerCase(); $$('#prof-form [data-plist] .check').forEach((l) => { l.classList.toggle('hidden', !!q && !l.textContent.toLowerCase().includes(q)); }); });
   f.querySelector('[data-act=cancel]').onclick = () => { box.innerHTML = ''; };
+  // "Require conversations be sent" needs sending and conversations on, so those two follow it
+  const rq = f.querySelector('[name=requireSend]'); const syncReq = () => { for (const n of ['t_enabled', 't_conversations']) { const c = f.querySelector(`[name=${n}]`); if (rq.checked) c.checked = true; c.disabled = rq.checked; } };
+  rq.addEventListener('change', syncReq); syncReq();
   const vals = (n) => $$(`#prof-form [name=${n}]:checked`).map((x) => x.value);
   const on = (n) => !!f.querySelector(`[name=${n}]`).checked;
   f.addEventListener('submit', async (e) => {
@@ -249,7 +314,7 @@ function editProfile(p) {
       updates: { channel: f.channel.value, pinnedVersion: f.pinnedVersion.value },
       features: Object.fromEntries(['documents', 'serverDocuments', 'webSearch', 'imageGeneration', 'videoGeneration', 'agents', 'customLogo'].map((k) => [k, on('f_' + k)])),
       limits: { maxTokens: Number(f.maxTokens.value), contextSize: Number(f.contextSize.value), monthlyBudgetUsd: Number(f.monthlyBudgetUsd.value), budgetHardStop: on('budgetHardStop') },
-      lockSettings: on('lockSettings'), notes: f.notes.value };
+      send: { required: on('requireSend'), locked: on('requireSend') }, lockSettings: on('lockSettings'), notes: f.notes.value };
     try { await api(p ? 'PUT' : 'POST', p ? `/api/profiles/${p.id}` : '/api/profiles', body); box.innerHTML = ''; endpoints(); } catch (err) { say(f, err.message, true); }
   });
 }
@@ -632,6 +697,7 @@ async function renderDesktopConnect(el, { inWizard = false } = {}) {
       <label class="field">Endpoint profile<select name="profileId">${profOpts('')}</select></label>
       <label class="field">Valid for<select name="days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></label>
       <div class="field" role="group" aria-label="What to send">What to send<span class="checks"><label class="check"><input type="checkbox" name="conversations" checked> conversations</label><label class="check"><input type="checkbox" name="systemEvents" checked> system events</label><label class="check"><input type="checkbox" name="accessLogs" checked> access logs</label><label class="check"><input type="checkbox" name="modelChanges" checked> model changes</label></span></div>
+      <div class="field" role="group" aria-label="Require sending"><span class="checks"><label class="check"><input type="checkbox" name="requireSend"> Require conversations be sent (locks the send settings in Desktop)</label></span></div>
     </form>
     <p><button class="btn primary" type="button" data-act="mkcfg">Create Desktop config</button> <span class="msg muted"></span></p>
     <div class="notice-box hidden" data-cfg-shown></div>
@@ -642,12 +708,13 @@ async function renderDesktopConnect(el, { inWizard = false } = {}) {
       <code class="big">${esc(d.ingestUrl)}</code>
       <form class="filters" data-form="key" style="margin-top:10px"><input name="name" placeholder="Who or which computer is this key for?" required><button class="btn" type="submit">Create API key</button></form><div data-key></div>
     </details>`;
+  const rqc = el.querySelector('[data-form=cfg] [name=requireSend]'); if (rqc) { const sync = () => { const c = el.querySelector('[data-form=cfg] [name=conversations]'); if (rqc.checked) c.checked = true; c.disabled = rqc.checked; }; rqc.addEventListener('change', sync); }
   const cp = el.querySelector('[data-act=copyfp]'); if (cp) cp.addEventListener('click', () => navigator.clipboard.writeText(t.sha256));
   const f = el.querySelector('[data-form=cfg]');
   el.querySelector('[data-act=mkcfg]').addEventListener('click', (e) => busy(e.target, async () => {
     if (!f.label.value.trim()) { say(el, 'Enter who or which computer the config is for.', true); return; }
     try {
-      const r = await api('POST', '/api/desktop-configs', { label: f.label.value, passphrase: f.passphrase.value || undefined, days: Number(f.days.value), profileId: f.profileId.value || undefined, telemetry: { conversations: f.conversations.checked, systemEvents: f.systemEvents.checked, accessLogs: f.accessLogs.checked, modelChanges: f.modelChanges.checked } });
+      const r = await api('POST', '/api/desktop-configs', { label: f.label.value, passphrase: f.passphrase.value || undefined, days: Number(f.days.value), profileId: f.profileId.value || undefined, requireSend: f.requireSend.checked, telemetry: { conversations: f.conversations.checked, systemEvents: f.systemEvents.checked, accessLogs: f.accessLogs.checked, modelChanges: f.modelChanges.checked } });
       downloadText(r.fileName, r.file);
       const box = el.querySelector('[data-cfg-shown]'); box.classList.remove('hidden');
       box.innerHTML = `<p><b>${esc(r.fileName)}</b> was downloaded. Send it to the person, then tell them the passphrase separately (by phone or in person, not in the same email).</p>

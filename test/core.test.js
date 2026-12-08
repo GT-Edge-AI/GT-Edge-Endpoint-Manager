@@ -126,7 +126,7 @@ test('auditor export: JSON and CSV with integrity hashes', async () => {
   assert.equal(manifest.recordsSha256, crypto.createHash('sha256').update(canonical(records)).digest('hex'));
   for (const r of records) assert.equal(recordHash(r.prev_hash, r), r.hash);   // each record verifiable on its own
   const c = await s.admin('GET', '/api/export?format=csv');
-  assert.match(c.text.split('\n')[0], /^seq,id,device_id,type,ts,received_at,level,kind,name,message,value,data,actor,model,provider,conversation_id,hv,prev_hash,hash$/);
+  assert.match(c.text.split('\n')[0], /^seq,id,device_id,type,ts,received_at,level,kind,name,message,value,data,actor,model,provider,conversation_id,hv,prev_hash,hash(,prompt,response)?$/);
   assert.equal(c.headers.get('x-content-sha256'), crypto.createHash('sha256').update(c.text).digest('hex'));
 });
 

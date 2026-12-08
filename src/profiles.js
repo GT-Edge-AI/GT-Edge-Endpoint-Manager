@@ -1,4 +1,5 @@
 'use strict';
+const SEND = require('./sendlock');
 // 0.6.5 (Tom, Dec 7 1:47 PM): Endpoint profiles. GT Edge Endpoint Manager is also the configuration tool for GT Edge Desktop endpoints.
 // A profile sets what Desktop allows: models (from Desktop's own US / EU catalog; Chinese model families are never offered
 // and are refused), engines, data mode (the server's locked mode or stricter), inference providers, telemetry level, update
@@ -29,6 +30,7 @@ const DEFAULT_PROFILE = (mode) => ({
   models: { allow: CAT.models.map((m) => m.id), custom: [] },
   engines: ['llamacpp', 'ollama'], providers: [], fedramp: [],
   telemetry: { enabled: true, level: 'warn', conversations: true, systemEvents: true, accessLogs: true, modelChanges: true },
+  send: { required: false, locked: false },
   updates: { channel: 'stable', pinnedVersion: '' },
   features: { documents: true, serverDocuments: true, webSearch: false, imageGeneration: true, videoGeneration: false, agents: true, customLogo: false },
   limits: { maxTokens: 8192, contextSize: 8192, monthlyBudgetUsd: 0, budgetHardStop: true },
@@ -67,6 +69,8 @@ function validate(input = {}, serverMode) {
   const t = input.telemetry || {};
   if (t.level !== undefined && !LEVELS.includes(t.level)) throw httpErr(400, 'telemetry level must be debug, info, warn or error');
   p.telemetry = { enabled: bool(t.enabled, true), level: t.level || 'warn', conversations: bool(t.conversations, true), systemEvents: bool(t.systemEvents, true), accessLogs: bool(t.accessLogs, true), modelChanges: bool(t.modelChanges, true) };
+  // 0.6.6: "Require conversations be sent" also locks every send field; a profile that requires it cannot switch sending off
+  p.send = SEND.normalize(input.send); p.telemetry = SEND.enforce(p.telemetry, p.send, 'the profile');
   const u = input.updates || {};
   if (u.channel !== undefined && !CHANNELS.includes(u.channel)) throw httpErr(400, 'update channel must be stable, beta or pinned');
   const pinned = String(u.pinnedVersion || '').trim(); if ((u.channel || 'stable') === 'pinned' && !/^\d+\.\d+\.\d+$/.test(pinned)) throw httpErr(400, 'a pinned update channel needs a version such as 4.3.65');

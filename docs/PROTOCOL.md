@@ -145,3 +145,7 @@ hash = sha256_hex( prev_hash + "\n" + canonical([seq, id, device_id, type, ts, r
 ```
 
 `canonical` is JSON with sorted object keys and no whitespace; `ts` and `received_at` are ISO-8601 UTC with milliseconds; `data` is the canonical JSON of the stored payload. Records written by version 0.1.0 (`hv` 1) use the same list without the last four fields and remain verifiable. The first record's `prev_hash` is 64 zeros. When retention removes the oldest records, the `seq` and `hash` of the last removed record are retained as an anchor, and verification begins there. `GET /api/verify` (or `sudo gt-edge-em verify`) recomputes the entire chain. Exports carry `prev_hash`, `hash` and `hv` per record, so an auditor can verify them offline with `scripts/verify-export.js`.
+
+## Console view of conversations (0.6.6)
+
+The Conversations screen has a Prompt and a Response column, shows the response in the opened thread, searches prompt and response text, and the CSV export has plain `prompt` and `response` columns (the text is also still inside `data`). A turn sent with no response is stored as such and shown as "none recorded". The Conversations and Records screens refresh every 10 seconds (indicator and pause toggle).

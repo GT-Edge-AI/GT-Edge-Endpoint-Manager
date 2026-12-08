@@ -57,6 +57,27 @@ At the end of an install the super admin's address, username and password are sh
 
 Once signed in, the super admin adds the people who manage the server under **Settings, Users**: add (a temporary password is shown once), change role, disable and re-enable, reset password. Roles: `admin` (manages the server, users, keys, settings and sees everything), `auditor` (search, verify, export, read conversation text) and `security` (events and access logs, no conversation text). Users can also sign in with single sign-on, see [SSO.md](SSO.md); the role set for their email applies.
 
+### Running the installer again: the menu (0.6.6)
+
+If the installer finds an existing GT Edge Endpoint Manager (`/opt/gt-edge-em`, or any other folder with its stack) or an old GT Log Server (`/opt/gt-log`, `/opt/gt-obs`), or leftovers of one, it never overwrites anything silently. It shows what it found (version, running or stopped, data) and a menu:
+
+1. **New install**: side by side. A fresh folder, stack name, port and database volume; the existing one is not touched. Or, when nothing is running, a clean install over leftovers.
+2. **Upgrade**: keeps all data. Backs up the database and settings first, replaces the code, applies migrations, adds new settings, rolls back if the new version does not become healthy. An old GT Log Server is migrated (see MIGRATION.md). If there is no super admin with a password, one is created and its password is shown once.
+3. **Nuclear wipe**: takes a backup first, then needs the typed phrase `NUCLEAR WIPE <this host's name>` (or `--confirm "NUCLEAR WIPE <host>"`), removes containers, volumes, encrypted volume, services and files, and installs cleanly (`--no-reinstall` to only remove).
+4. **Validate and new super admin password**: runs `--validate`, then creates or resets the super admin and shows the password once. Also works when no admin exists. It never touches a user with another role.
+
+Non-interactive flags (they replace the menu; existing flags keep working):
+
+| Flag | Menu option |
+|---|---|
+| `--new-install [--dir D] [--port P]` | 1 |
+| `--upgrade [--dir D]` | 2 |
+| `--wipe --confirm "NUCLEAR WIPE <host>" [--no-reinstall]` | 3 |
+| `--validate-and-reset-admin` | 4 |
+| `--validate`, `--reset-admin`, `--add-user`, `--desktop-config` (with `--require-send`), `--configure-sso`, `--migrate` | as before |
+
+Unattended runs with an existing install and no flag stop and print these flags instead of choosing for you.
+
 ### Connect Desktop apps and Google sign-in (0.6.3)
 
 ```bash

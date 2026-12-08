@@ -6,6 +6,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const { httpErr } = require('./store');
+const SEND = require('./sendlock');
 
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const SPKI_ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
@@ -88,7 +89,7 @@ function createDesktopConfigs({ cfg, db, store, cipher }) {
     if (!r) return { locked: false };
     return { locked: true, country: r.country, countryName: r.country_name, mode: r.mode, modeLabel: (require('./regions').BY_ID[r.mode] || {}).label, lockedAt: new Date(r.locked_at).toISOString(), serverId: r.server_id };
   }
-  async function create({ label, passphrase, hours, days, telemetry, profileId } = {}, actor) {
+  async function create({ label, passphrase, hours, days, telemetry, profileId, send: sendIn, requireSend } = {}, actor) {
     label = String(label || '').trim().slice(0, 120); if (!label) throw httpErr(400, 'enter who or which computer this config is for');
     let generated = false; if (!passphrase) { passphrase = genPassphrase(); generated = true; }
     passphrase = String(passphrase); if (passphrase.length < 12) throw httpErr(400, 'the passphrase must be at least 12 characters'); if (passphrase.length > 200) throw httpErr(400, 'the passphrase is too long');
@@ -96,26 +97,30 @@ function createDesktopConfigs({ cfg, db, store, cipher }) {
     if (!Number.isFinite(h) || h < 1 || h > 30 * 24) throw httpErr(400, 'validity must be between 1 hour and 30 days');
     let prof = null;   // 0.6.5: an endpoint profile travels signed inside the config, and the enrolled key is assigned to it
     if (profileId) { prof = await db.get('SELECT id, name, version, profile, document, signature FROM endpoint_profiles WHERE id = $1 AND archived_at IS NULL', [profileId]); if (!prof) throw httpErr(404, 'no such endpoint profile'); }
-    const tele = prof ? telemetryFrom({ enabled: prof.profile.telemetry.enabled, conversations: prof.profile.telemetry.conversations, systemEvents: prof.profile.telemetry.systemEvents, accessLogs: prof.profile.telemetry.accessLogs, modelChanges: prof.profile.telemetry.modelChanges, systemEventLevel: prof.profile.telemetry.level }) : telemetryFrom(telemetry);
+    const tele0 = prof ? telemetryFrom({ enabled: prof.profile.telemetry.enabled, conversations: prof.profile.telemetry.conversations, systemEvents: prof.profile.telemetry.systemEvents, accessLogs: prof.profile.telemetry.accessLogs, modelChanges: prof.profile.telemetry.modelChanges, systemEventLevel: prof.profile.telemetry.level }) : telemetryFrom(telemetry);
+    // 0.6.6: required / locked sending. The strictest of the config and its profile wins; required forces Send telemetry and Conversations on.
+    const send = SEND.merge(SEND.normalize(sendIn !== undefined ? sendIn : requireSend), prof ? SEND.read(prof.profile) : null);
+    const tele = SEND.enforce(tele0, send, 'this config');
     const u = new URL(cfg.publicUrl); const port = Number(u.port || 443); const host = u.hostname.replace(/^\[|\]$/g, '');
     const tls = tlsInfo(cfg); const s = await signingKey();
     const created = new Date(); const expires = new Date(created.getTime() + h * 3600e3);
     const token = 'gtenr_' + crypto.randomBytes(32).toString('base64url'); const id = crypto.randomUUID();
-    await db.run('INSERT INTO enrollment_tokens (id, token_hash, label, telemetry, created_by, expires_at, profile_id) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7)', [id, sha256(token), label, JSON.stringify(tele), actor.subject, expires.toISOString(), prof ? prof.id : null]);
+    await db.run('INSERT INTO enrollment_tokens (id, token_hash, label, telemetry, created_by, expires_at, profile_id, send) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8::jsonb)', [id, sha256(token), label, JSON.stringify(tele), actor.subject, expires.toISOString(), prof ? prof.id : null, JSON.stringify(send)]);
     const salt = crypto.randomBytes(16); const iv = crypto.randomBytes(12);
     const header = { type: 'gt-log-desktop-config', created: created.toISOString(), expires: expires.toISOString(), host, port, label,
       kdf: { ...KDF, salt: b64u(salt) }, enc: { alg: 'A256GCM', iv: b64u(iv) }, signer: { alg: 'Ed25519', publicKey: b64u(s.raw), keyId: s.keyId }, tlsSha256: tls ? tls.sha256 : null };
+    if (send.locked) header.send = { required: send.required, locked: send.locked };   // informational, for the confirm screen; the payload is authoritative
     const aad = JSON.stringify(header);
     const payload = { type: 'gt-log-desktop-config', v: 1, signerKeyId: s.keyId,
       server: { url: cfg.publicUrl, ingestUrl: cfg.publicUrl + '/v1/ingest', host, port, tlsSha256: tls ? tls.sha256 : null, tlsSubject: tls ? tls.subject : null, tlsExpires: tls ? tls.expires : null },
       pin: { usBusinessApprovedHost: host, reason: 'GT Edge Endpoint Manager telemetry (config file)' },
-      enrollment: { url: cfg.publicUrl + '/v1/enroll', token, expires: expires.toISOString() }, telemetry: tele, label, deployment: await deploymentInfo(), profile: prof ? require('./profiles').profileEnvelope(prof.document, prof.signature) : null, profileUrl: cfg.publicUrl + '/v1/profile' };
+      enrollment: { url: cfg.publicUrl + '/v1/enroll', token, expires: expires.toISOString() }, telemetry: tele, send, label, deployment: await deploymentInfo(), profile: prof ? require('./profiles').profileEnvelope(prof.document, prof.signature) : null, profileUrl: cfg.publicUrl + '/v1/profile' };
     const key = await scryptKey(passphrase, salt);
     const c = crypto.createCipheriv('aes-256-gcm', key, iv); c.setAAD(Buffer.from(aad, 'utf8'));
     const ct = Buffer.concat([c.update(Buffer.from(JSON.stringify(payload), 'utf8')), c.final(), c.getAuthTag()]);
     const sig = crypto.sign(null, signedBytes(aad, ct), s.privateKey);
     const file = JSON.stringify({ gtlogcfg: 1, aad, ct: b64u(ct), sig: b64u(sig) });
-    await store.audit('desktop_config.create', actor, { id, label, expires: expires.toISOString(), telemetry: tele, signerKeyId: s.keyId, tlsSha256: header.tlsSha256, profileId: prof ? prof.id : null, profileVersion: prof ? prof.version : null }, `Created a Desktop config for "${label}" (valid until ${expires.toISOString()})`);
+    await store.audit('desktop_config.create', actor, { id, label, expires: expires.toISOString(), telemetry: tele, send, signerKeyId: s.keyId, tlsSha256: header.tlsSha256, profileId: prof ? prof.id : null, profileVersion: prof ? prof.version : null }, `Created a Desktop config for "${label}" (valid until ${expires.toISOString()})`);
     const fileName = 'GT-Edge-EM-' + (label.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'desktop') + '.gtlogcfg';
     return { id, label, expires: expires.toISOString(), fileName, file, passphrase: generated ? passphrase : null, passphraseGenerated: generated, signerKeyId: s.keyId, tlsSha256: header.tlsSha256 };
   }
@@ -135,7 +140,7 @@ function createDesktopConfigs({ cfg, db, store, cipher }) {
     const dev = { ...(device && typeof device === 'object' ? device : {}) };
     dev.id = typeof dev.id === 'string' && /^[A-Za-z0-9._:@-]{1,128}$/.test(dev.id) ? dev.id : null;
     // single use: the UPDATE only succeeds for a waiting token, so two parallel requests cannot both enroll
-    const row = await db.get('UPDATE enrollment_tokens SET used_at = now(), used_ip = $2, device_id = $3 WHERE token_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now() RETURNING id, label, profile_id', [sha256(token), String(ip || '').slice(0, 64), dev.id ? String(dev.id).slice(0, 128) : null]);
+    const row = await db.get('UPDATE enrollment_tokens SET used_at = now(), used_ip = $2, device_id = $3 WHERE token_hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now() RETURNING id, label, profile_id, send', [sha256(token), String(ip || '').slice(0, 64), dev.id ? String(dev.id).slice(0, 128) : null]);
     if (!row) {
       const known = await db.get('SELECT id, label FROM enrollment_tokens WHERE token_hash = $1', [sha256(token)]);
       await store.audit('desktop_config.enroll_failed', { subject: 'enrollment', method: 'token', ip }, { id: known ? known.id : null, label: known ? known.label : null, ip }, known ? `Refused a Desktop enrollment for "${known.label}" (already used, revoked or expired)` : 'Refused a Desktop enrollment with an unknown token');
@@ -147,7 +152,7 @@ function createDesktopConfigs({ cfg, db, store, cipher }) {
     if (row.profile_id) await db.run('UPDATE api_keys SET profile_id = $2 WHERE id = $1', [k.id, row.profile_id]);
     await store.audit('desktop_config.enroll', actor, { id: row.id, label: row.label, keyId: k.id, deviceId: dev.id || null, hostname: dev.hostname || null, app: dev.app || null }, `Desktop "${row.label}" enrolled with its config file and received API key ${k.prefix}…`);
     let profile = null; if (row.profile_id) { const p = await db.get('SELECT document, signature FROM endpoint_profiles WHERE id = $1 AND archived_at IS NULL', [row.profile_id]); if (p) profile = require('./profiles').profileEnvelope(p.document, p.signature); }
-    return { ok: true, apiKey: k.key, keyName: k.name, ingestUrl: cfg.publicUrl + '/v1/ingest', profileUrl: cfg.publicUrl + '/v1/profile', profile, serverTime: new Date().toISOString() };
+    return { ok: true, apiKey: k.key, keyName: k.name, ingestUrl: cfg.publicUrl + '/v1/ingest', profileUrl: cfg.publicUrl + '/v1/profile', profile, send: SEND.normalize(row.send), serverTime: new Date().toISOString() };
   }
   return { create, list, revoke, enroll, signingKey, signingKeyId, tlsInfo: () => tlsInfo(cfg) };
 }

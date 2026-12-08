@@ -109,6 +109,19 @@ payload.server.port == header.port, payload.server.tlsSha256 == header.tlsSha256
 
 systemEventLevel is one of debug | info | warn | error. Unknown payload fields: ignore.
 
+### 4.1 `send`: required and locked sending (0.6.6)
+
+```json
+"send": { "required": true, "locked": true, "lockedFields": ["enabled", "server", "key", "fingerprint", "conversations", "systemEvents", "systemEventLevel", "accessLogs", "modelChanges"] }
+```
+
+- `required`: conversations must be sent. Implies `locked`, and `telemetry.enabled` and `telemetry.conversations` are true. The console and CLI refuse to sign a config that has `required` with sending switched off.
+- `locked`: the nine named settings are read-only in Desktop (UI, settings API, IPC, manual config import) until a newer signed config or profile says otherwise.
+- `lockedFields`: present when `locked` is true; always exactly the nine names above.
+- Absent in every config made before 0.6.6, which means `required: false, locked: false`. The same object is repeated in the header (`aad`, informational only), in the enrollment answer, and in endpoint profiles (`send`). When a profile and the config both have it, the stricter one wins.
+- Make one: the console checkbox "Require conversations be sent" (Desktop config and Endpoint profile), or `gt-edge-em desktop-config ... --require-send`.
+- Full schema and Desktop rules: `SEND_LOCK_SCHEMA.md` in the 0.6.6 release.
+
 ## 5. Enrollment API (server)
 
 POST {enrollment.url}   (HTTPS, TLS 1.3; Desktop MUST pin enrollment against tlsSha256 when it is not null)

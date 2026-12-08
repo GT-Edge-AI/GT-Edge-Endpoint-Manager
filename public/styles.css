@@ -129,3 +129,9 @@ fieldset { border:1px solid var(--line); border-radius:10px; margin:12px 0; padd
   .row-end { flex-wrap:wrap; } .row-end .btn { flex:1 1 auto; }
   pre { max-width:100%; }
 }
+/* 0.6.6: auto-refresh indicator on the Conversations and Records screens */
+.autorefresh { margin-left:auto; display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted, #667); white-space:nowrap; }
+.autorefresh .dot { width:8px; height:8px; border-radius:50%; background:#2e9d5b; display:inline-block; }
+.autorefresh.paused .dot { background:#c28a00; }
+.autorefresh .btn.small { padding:1px 8px; font-size:12px; }
+.turn-resp { color:var(--muted, #667); }

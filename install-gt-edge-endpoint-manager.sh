@@ -23,6 +23,13 @@
 #
 # Usage: sudo ./install-gt-edge-endpoint-manager.sh [--dir /opt/gt-edge-em] [--mode cloudflare|ip] [--unattended] [--skip-docker-install]
 #        sudo ./install-gt-edge-endpoint-manager.sh --migrate [--from /opt/gt-log]   one-time move of a GT Log Server installation
+# An installation that already exists (0.6.6): run with no option and a menu offers 1 new install side by side, 2 upgrade,
+# 3 nuclear wipe, 4 validate and generate a new super admin password. The same choices without a menu (nothing is ever
+# overwritten or removed without one of them):
+#        sudo ./install-gt-edge-endpoint-manager.sh --new-install [--dir <new folder>] [--port 8089]   next to the existing one: own folder, names and port
+#        sudo ./install-gt-edge-endpoint-manager.sh --upgrade                                          keeps the data; also moves GT Log Server from /opt/gt-log
+#        sudo ./install-gt-edge-endpoint-manager.sh --wipe [--confirm "NUCLEAR WIPE <host>"] [--no-reinstall]   backup first, then removes everything and installs clean
+#        sudo ./install-gt-edge-endpoint-manager.sh --validate-and-reset-admin [email]                 validate, then create or reset the super admin (password shown once)
 # Unattended mode reads: CF_API_TOKEN, CF_ACCOUNT_ID, OBS_HOSTNAME (cloudflare) or OBS_IP (ip), OBS_ENCRYPT_VOLUME=yes|no,
 #                        OBS_VOLUME_GB, CF_ZONE_WIDE_TLS13=yes|no
 #   Backups (optional): OBS_BACKUP_PROVIDER=s3|r2|b2|minio, OBS_BACKUP_BUCKET, OBS_BACKUP_REGION, OBS_BACKUP_ENDPOINT (minio, or to override),
@@ -32,7 +39,7 @@
 #   After install, any time:  sudo ./install-gt-edge-endpoint-manager.sh --validate                     check the whole installation, pass or fail per item
 #                             sudo ./install-gt-edge-endpoint-manager.sh --reset-admin [email]          new super admin password (shown once on this terminal)
 #                             sudo ./install-gt-edge-endpoint-manager.sh --add-user <email> <admin|auditor|security> [name]
-#                             sudo ./install-gt-edge-endpoint-manager.sh --desktop-config ["label"] [days]  encrypted, signed config file for GT Edge Desktop
+#                             sudo ./install-gt-edge-endpoint-manager.sh --desktop-config ["label"] [days] [--require-send]  encrypted, signed config file for GT Edge Desktop (--require-send: conversations must be sent, send settings locked)
 #                             sudo ./install-gt-edge-endpoint-manager.sh --configure-sso                 Google Workspace (or other OpenID Connect) sign-in
 #   Super admin at install:   OBS_ADMIN_EMAIL (default admin@gt-edge-em.local)
 #   macOS: Docker Desktop, OrbStack or Colima (OBS_MAC_DOCKER=colima|orbstack|docker-desktop installs one with Homebrew)
@@ -45,7 +52,8 @@ if [[ "${BASH_VERSINFO[0]}" -lt 4 ]]; then
   echo "This installer needs bash 4 or newer. On macOS: brew install bash, then run it again." >&2; exit 1
 fi
 
-INSTALLER_VERSION="0.6.5"
+INSTALLER_VERSION="0.6.6"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # absolute, taken before anything changes directory
 PRODUCT_NAME="GT Edge Endpoint Manager"
 INSTALL_DIR=""          # default /opt/gt-edge-em
 STACK_NAME="gt-edge-em" # compose project, /var/lib/<name>, /etc/<name>, LUKS mapper, tunnel name
@@ -57,12 +65,18 @@ LEGACY_DIR=""           # a GT Log Server installation found on this host (/opt/
 MIGRATE=false
 MIGRATE_FROM=""
 MIGRATION_BACKUP_DIR="${OBS_MIGRATION_BACKUP_DIR:-/var/backups/gt-edge-em}"
+OPT_ROOT="${OBS_OPT_ROOT:-/opt}"; BIN_DIR="${OBS_BIN_DIR:-/usr/local/bin}"; LIB_ROOT="${OBS_LIB_ROOT:-/var/lib}"; ETC_ROOT="${OBS_ETC_ROOT:-/etc}"   # where the encrypted database volume and its key live (changed only by tests)
+DIR_GIVEN=false         # --dir was given
+EXISTING_DIRS=()        # GT Edge Endpoint Manager installations found on this host (0.6.6)
+EXIST_LEGACY=false; EXIST_LEFT=()
+SIDE_PORT=""
+CONFIRM_PHRASE=""; NO_REINSTALL=false; REQUIRE_SEND=""
 LAUNCHD_DIR="/Library/LaunchDaemons"; MAC_LOG_DIR="/Library/Logs/gt-edge-em"
 SYSTEMD_DIR="/etc/systemd/system"
 MODE=""
 UNATTENDED=false
 SKIP_DOCKER_INSTALL=false
-ACTION=""              # install (default) | validate | reset-admin | add-user | desktop-config | configure-sso
+ACTION=""              # install (default) | new-install | upgrade | wipe | validate | validate-admin | reset-admin | add-user | desktop-config | configure-sso
 ACTION_ARGS=()
 ALLOW_NO_AVX2=false
 NO_AVX2=false           # set by check_cpu when the CPU does not report AVX2
@@ -96,7 +110,7 @@ parse_args() {
     case "$1" in
       -h|--help) show_help; exit 0 ;;
       -v|--version) echo "$INSTALLER_VERSION"; exit 0 ;;
-      -d|--dir) INSTALL_DIR="$2"; shift ;;
+      -d|--dir) INSTALL_DIR="${2:?--dir needs a folder}"; DIR_GIVEN=true; shift ;;
       -m|--mode) MODE="$2"; shift ;;
       -u|--unattended) UNATTENDED=true ;;
       --skip-docker-install) SKIP_DOCKER_INSTALL=true ;;
@@ -104,6 +118,14 @@ parse_args() {
       --migrate) MIGRATE=true ;;
       --from) MIGRATE_FROM="$2"; MIGRATE=true; shift ;;
       --validate) ACTION=validate ;;
+      --new-install) ACTION=new-install ;;
+      --upgrade) ACTION=upgrade ;;
+      --wipe) ACTION=wipe ;;
+      --confirm) CONFIRM_PHRASE="${2:?--confirm needs the phrase}"; shift ;;
+      --no-reinstall) NO_REINSTALL=true ;;
+      --require-send) REQUIRE_SEND=yes ;;
+      --port) SIDE_PORT="${2:?--port needs a number}"; shift ;;
+      --validate-and-reset-admin) ACTION=validate-admin; [[ "${2:-}" != "" && "${2:-}" != -* ]] && { ACTION_ARGS=("$2"); shift; } ;;
       --reset-admin) ACTION=reset-admin; [[ "${2:-}" != "" && "${2:-}" != -* ]] && { ACTION_ARGS=("$2"); shift; } ;;
       --configure-sso) ACTION=configure-sso ;;
       --desktop-config) ACTION=desktop-config; while [[ "${2:-}" != "" && "${2:-}" != -* && ${#ACTION_ARGS[@]} -lt 2 ]]; do ACTION_ARGS+=("$2"); shift; done ;;
@@ -116,11 +138,11 @@ parse_args() {
 # 0.6.5: one set of names, GT Edge Endpoint Manager. A GT Log Server installation (0.5 to 0.6.4, /opt/gt-log; or
 # /opt/gt-obs from before 0.5) is not upgraded in place: it is found here and migrated once, see migrate_legacy.
 resolve_names() {
-  [[ -n "$INSTALL_DIR" ]] || INSTALL_DIR=/opt/gt-edge-em
+  [[ -n "$INSTALL_DIR" ]] || INSTALL_DIR="$OPT_ROOT/gt-edge-em"
   STACK_NAME=gt-edge-em
   LEGACY_DIR=""
   if [[ -n "$MIGRATE_FROM" ]]; then LEGACY_DIR="${MIGRATE_FROM%/}"
-  elif [[ ! -f "$INSTALL_DIR/.env" ]]; then local d; for d in /opt/gt-log /opt/gt-obs; do [[ -f "$d/.env" && -f "$d/docker-compose.yml" ]] && { LEGACY_DIR="$d"; break; }; done; fi
+  else local d; for d in "$OPT_ROOT/gt-log" "$OPT_ROOT/gt-obs"; do [[ -f "$d/.env" && -f "$d/docker-compose.yml" ]] && { LEGACY_DIR="$d"; break; }; done; fi
   return 0
 }
 
@@ -282,7 +304,7 @@ check_mac_file_sharing() {
 
 # ---------- files ----------
 place_files() {
-  local here; here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  local here="$SCRIPT_DIR"
   mkdir -p "$INSTALL_DIR"
   unlock_code_files
   if [[ -f "$here/docker-compose.yml" && -f "$here/package.json" ]]; then
@@ -377,10 +399,10 @@ setup_encrypted_volume() {
   echo "  If this machine already uses full-disk encryption, you can skip this."
   if [[ -z "$choice" ]]; then yesno "Create an encrypted volume for the database?" "y" && choice=yes || choice=no; fi
   [[ "$choice" == "yes" ]] || { warn "Skipping the encrypted volume (database files rely on the host disk's own encryption)"; return; }
-  local img="/var/lib/$STACK_NAME/pgdata.img" mnt="/var/lib/$STACK_NAME/pgdata" keyf="/etc/$STACK_NAME/luks.key" name="$STACK_NAME-pgdata" size
+  local img="$LIB_ROOT/$STACK_NAME/pgdata.img" mnt="$LIB_ROOT/$STACK_NAME/pgdata" keyf="$ETC_ROOT/$STACK_NAME/luks.key" name="$STACK_NAME-pgdata" size
   if mountpoint -q "$mnt"; then ok "Encrypted volume already mounted at $mnt"; OBS_PGDATA="$mnt/data"; return; fi
   ask "Size of the encrypted volume in GB" "${OBS_VOLUME_GB:-50}"; size="$REPLY"
-  mkdir -p "/var/lib/$STACK_NAME" "/etc/$STACK_NAME" "$mnt"; chmod 700 "/etc/$STACK_NAME"
+  mkdir -p "$LIB_ROOT/$STACK_NAME" "$ETC_ROOT/$STACK_NAME" "$mnt"; chmod 700 "$ETC_ROOT/$STACK_NAME"
   [[ -f "$keyf" ]] || { ( umask 077; head -c 4096 /dev/urandom > "$keyf" ); chmod 400 "$keyf"; }
   if [[ ! -f "$img" ]]; then
     fallocate -l "${size}G" "$img"; chmod 600 "$img"
@@ -391,8 +413,8 @@ setup_encrypted_volume() {
     cryptsetup status "$name" >/dev/null 2>&1 || cryptsetup open --key-file "$keyf" "$img" "$name"
   fi
   mount "/dev/mapper/$name" "$mnt"; mkdir -p "$mnt/data"
-  grep -q "^$name " /etc/crypttab 2>/dev/null || echo "$name $img $keyf luks" >> /etc/crypttab
-  grep -q " $mnt " /etc/fstab || echo "/dev/mapper/$name $mnt ext4 defaults,nofail 0 2" >> /etc/fstab
+  grep -q "^$name " "$ETC_ROOT/crypttab" 2>/dev/null || echo "$name $img $keyf luks" >> "$ETC_ROOT/crypttab"
+  grep -q " $mnt " "$ETC_ROOT/fstab" || echo "/dev/mapper/$name $mnt ext4 defaults,nofail 0 2" >> "$ETC_ROOT/fstab"
   OBS_PGDATA="$mnt/data"
   ok "Encrypted volume ready: $mnt (LUKS2, ${size} GB)"
   warn "The unlock key is in $keyf so the volume opens at boot. Keep a copy somewhere safe and offline;"
@@ -521,8 +543,9 @@ setup_ip_mode() {
     openssl x509 -in "$d/server.crt" -noout -fingerprint -sha256 | sed 's/^/    /'
   fi
   chown 1000:1000 "$d/server.key"; chmod 600 "$d/server.key"; chmod 644 "$d/server.crt"
-  PUBLIC_URL="https://$ip:8088"; TRUST_PROXY=false; BIND=0.0.0.0
-  if command -v ufw >/dev/null && ufw status | grep -q active; then ufw allow 8088/tcp >/dev/null && ok "Opened port 8088 in ufw"; fi
+  local port="${SIDE_PORT:-8088}"
+  PUBLIC_URL="https://$ip:$port"; TRUST_PROXY=false; BIND=0.0.0.0
+  if command -v ufw >/dev/null && ufw status | grep -q active; then ufw allow "$port/tcp" >/dev/null && ok "Opened port $port in ufw"; fi
   ok "Server will listen on $PUBLIC_URL (TLS 1.3 only)"
 }
 
@@ -588,6 +611,7 @@ write_env() {
     [[ -n "${KEEP_PG_VOLUME:-}" ]] && echo "OBS_PG_VOLUME=$KEEP_PG_VOLUME"
     [[ -n "${KEEP_DREMIO_VOLUME:-}" ]] && echo "OBS_DREMIO_VOLUME=$KEEP_DREMIO_VOLUME"
     echo "OBS_BIND=$BIND"
+    [[ -n "${SIDE_PORT:-}" ]] && echo "OBS_PUBLISHED_PORT=$SIDE_PORT"
     [[ -n "${OBS_PGDATA:-}" ]] && echo "OBS_PGDATA=$OBS_PGDATA"
     if [[ "$MODE" == "ip" ]]; then echo "OBS_TLS_CERT=/https/server.crt"; echo "OBS_TLS_KEY=/https/server.key"; fi
     if [[ ${#BACKUP_ENV[@]} -gt 0 ]]; then printf '%s\n' "${BACKUP_ENV[@]}"; fi
@@ -599,7 +623,7 @@ write_env() {
 start_services() {
   cd "$INSTALL_DIR"
   local profile=(); [[ "$MODE" == "cloudflare" ]] && profile=(--profile cloudflare)
-  PROFILE=("${profile[@]}"); PORT=8088
+  PROFILE=("${profile[@]}"); PORT="${SIDE_PORT:-8088}"
   info "Building and starting (first run takes a few minutes)"
   docker compose "${profile[@]}" build -q
   docker compose "${profile[@]}" up -d
@@ -751,6 +775,7 @@ show_result() {
 # Reads what the installer wrote to .env so these actions work any time after the install.
 load_install() {
   [[ -f "$INSTALL_DIR/.env" && -f "$INSTALL_DIR/docker-compose.yml" ]] || die "No installation found in $INSTALL_DIR. Run: sudo ./install-gt-edge-endpoint-manager.sh"
+  names_for_stack "$(stack_of "$INSTALL_DIR")"
   local u; u=$(cat "$INSTALL_DIR/.env" "$INSTALL_DIR/secrets/sso.env" 2>/dev/null | sed -n 's/^OBS_PUBLIC_URL=//p' | tail -1 || true); [[ -n "$u" ]] && PUBLIC_URL="$u"
   [[ -e "$INSTALL_DIR/secrets/oidc_client_secret" ]] || write_secret oidc_client_secret ""
   if grep -q '^OBS_TLS_CERT=' "$INSTALL_DIR/.env"; then MODE=ip; else MODE=cloudflare; fi
@@ -873,18 +898,29 @@ show_once() {  # show_once "<label>" "<secret>"
   echo "  No terminal to show it on. Saved, readable by root only, in: $f  (delete it after you have signed in)"
 }
 
-# Creates the super admin if there is none; with reset=true (or --reset-admin) sets a new password. The server generates
-# the password, stores only a scrypt hash, and the installer prints it once. Nothing is written to a log or the audit trail.
-setup_admin() {  # setup_admin [reset-email]
-  local email="${1:-${OBS_ADMIN_EMAIL:-}}" out pw
+# Creates the super admin if there is none; with reset (--reset-admin, --validate-and-reset-admin) sets a new password. The
+# server generates the password, stores only a scrypt hash, and the installer prints it once. Nothing is written to a log or
+# the audit trail. 0.6.6: an account that exists but cannot sign in is handled instead of reported as fine: a disabled or
+# waiting account is enabled again, and an account with another role is never changed (choose another email).
+setup_admin() {  # setup_admin [email]
+  local email="${1:-${OBS_ADMIN_EMAIL:-}}" out pw users row status role
+  users=$(dc exec -T app node src/cli.js list-users 2>/dev/null || true)
   if [[ -z "$email" ]]; then
-    local existing; existing=$(dc exec -T app node src/cli.js list-users 2>/dev/null | awk -F'\t' '$2=="admin" && $3=="active" && $4=="password" {print $1; exit}' || true)
-    if [[ -n "$existing" ]]; then email="$existing"; else
+    email=$(awk -F'\t' '$2=="admin" && $3=="active" && $4=="password" {print $1; exit}' <<<"$users")
+    [[ -n "$email" ]] || email=$(awk -F'\t' '$2=="admin" {print $1; exit}' <<<"$users")
+    if [[ -z "$email" ]]; then
       echo ""; echo "  Super admin sign-in. Use the email you will sign in with; a real company address also lets single sign-on match it later."
       ask "Super admin email" "admin@gt-edge-em.local"; email="$REPLY"
     fi
   fi
-  if [[ "${ACTION:-}" == "reset-admin" ]]; then
+  email="${email,,}"
+  row=$(awk -F'\t' -v e="$email" 'tolower($1)==e {print; exit}' <<<"$users")
+  if [[ -n "$row" ]]; then
+    role=$(cut -f2 <<<"$row"); status=$(cut -f3 <<<"$row")
+    [[ "$role" == admin ]] || die "$email exists with the role $role, not as a super admin, so nothing was changed. Use another email: --reset-admin <email>"
+    if [[ "$status" != active ]]; then dc exec -T app node src/cli.js enable-user "$email" >/dev/null 2>&1 || die "Could not enable $email"; info "$email was $status; it is enabled again"; ACTION=reset-admin; fi
+  fi
+  if [[ "${ACTION:-}" == "reset-admin" || "${ACTION:-}" == "validate-admin" ]]; then
     out=$(dc exec -T app node src/cli.js reset-password "$email" 2>&1) || { if grep -q 'no such user' <<<"$out"; then out=$(dc exec -T app node src/cli.js ensure-admin "$email" 2>&1) || die "Could not create the super admin: $out"; else die "Could not reset the password: $out"; fi; }
   else
     out=$(dc exec -T app node src/cli.js ensure-admin "$email" 2>&1) || die "Could not create the super admin: $out"
@@ -927,7 +963,7 @@ desktop_config_cli() {
   pw="${GTEM_CONFIG_PASSPHRASE:-}"
   if [[ -z "$pw" ]] && ! $UNATTENDED; then read -r -s -p "Passphrase (at least 12 characters; press Enter to generate one): " pw; echo ""; fi
   # the passphrase goes on stdin, never on a command line
-  out=$(printf '%s' "$pw" | dc exec -T app node src/cli.js desktop-config "$label" "$days" --passphrase-stdin 2>&1) || die "Could not create the config: $out"
+  out=$(printf '%s' "$pw" | dc exec -T app node src/cli.js desktop-config "$label" "$days" --passphrase-stdin ${REQUIRE_SEND:+--require-send} 2>&1) || die "Could not create the config: $out"
   pw=""
   mkdir -p "$dir"; chmod 700 "$dir"
   name=$(jq -r .fileName <<<"$out"); ( umask 077; jq -r .file <<<"$out" > "$dir/$name" ); chmod 600 "$dir/$name"
@@ -949,7 +985,7 @@ configure_sso() {
   def_host="${OBS_SSO_HOSTNAME:-}"; [[ -z "$def_host" && ! "$cur_host" =~ ^[0-9.]+$ ]] && def_host="$cur_host"
   ask "Host name for this server" "${def_host:-logs.gtedge.ai}"; host="${REPLY,,}"
   [[ "$host" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ && ! "$host" =~ ^[0-9.]+$ ]] || die "\"$host\" is not a host name Google accepts (it needs a public domain such as .ai or .com, not an IP address)"
-  if [[ "$MODE" == "ip" ]]; then port=":8088"; else port=""; fi
+  if [[ "$MODE" == "ip" ]]; then port=":$(pu=${PUBLIC_URL##*:}; if [[ "$pu" =~ ^[0-9]+$ ]]; then echo "$pu"; else echo "${PORT:-8088}"; fi)"; else port=""; fi
   url="https://$host$port"
   if [[ "$MODE" == "ip" ]]; then
     if ! openssl x509 -in "$d/server.crt" -noout -checkhost "$host" 2>/dev/null | grep -q "does match"; then
@@ -1030,7 +1066,7 @@ migrate_legacy() {
   echo "  Paired GT Edge Desktop apps keep working: same address, same API keys, same certificate."
   if ! $MIGRATE; then
     $UNATTENDED && [[ ! "${OBS_MIGRATE:-}" =~ ^(yes|true|1)$ ]] && die "Unattended: add --migrate (or OBS_MIGRATE=yes) to migrate $old"
-    $UNATTENDED || yesno "Migrate now?" "y" || die "Not migrated. $PRODUCT_NAME does not install next to GT Log Server (both use port 8088); run again with --migrate when ready."
+    $UNATTENDED || yesno "Migrate now?" "y" || die "Not migrated. Nothing was changed. Run again with --upgrade when ready (or --new-install to put $PRODUCT_NAME next to GT Log Server on another port)."
   fi
   check_root; check_os; check_resources; check_cpu; check_machine_id
   [[ "$OS" == Darwin ]] && die "GT Log Server never ran on macOS; nothing to migrate"
@@ -1088,35 +1124,346 @@ migrate_legacy() {
   dc exec -T app node src/cli.js record-migration --from "$old" --stack "$old_stack" >/dev/null 2>&1 || warn "Could not write the migration to the audit trail"
   # 5. remove the old service and code
   create_systemd_service
-  rm -f "$SYSTEMD_DIR/gt-log.service" "$SYSTEMD_DIR/gt-obs.service" /usr/local/bin/gt-log /usr/local/bin/gt-obs; systemctl daemon-reload >/dev/null 2>&1 || true
+  rm -f "$SYSTEMD_DIR/gt-log.service" "$SYSTEMD_DIR/gt-obs.service" "$BIN_DIR/gt-log" "$BIN_DIR/gt-obs"; systemctl daemon-reload >/dev/null 2>&1 || true
   docker image rm gt-log-server:local gt-obs-server:local >/dev/null 2>&1 || true
   mv "$old" "$old.migrated-$ts"
   ok "Old service removed; old code kept without secrets in $old.migrated-$ts (delete it when you are happy: sudo rm -rf $old.migrated-$ts)"
   lock_code_files
+  ensure_admin
   validate_install || warn "Some checks failed. Details above; run again any time with: sudo ./install-gt-edge-endpoint-manager.sh --validate"
   echo ""; ok "Migrated to $PRODUCT_NAME. Same address: ${PUBLIC_URL:-}. Admin command: sudo gt-edge-em <command>"
 }
 
-menu() {
-  echo "What would you like to do?"
-  echo "  1) Install or upgrade"
-  echo "  2) Validate the installation (checks everything, can be run any time)"
-  echo "  3) Show a new super admin password (resets it)"
-  echo "  4) Add a user"
-  echo "  5) Create a GT Edge Desktop config file"
-  echo "  6) Set up Google Workspace sign-in"
-  echo "  7) Quit"
-  ask "Choose" "1"
-  case "$REPLY" in 2) ACTION=validate ;; 3) ACTION=reset-admin ;; 4) ACTION=add-user ;; 5) ACTION=desktop-config ;; 6) ACTION=configure-sso ;; 7) exit 0 ;; *) ACTION="" ;; esac
+# ---------- an installation that already exists (0.6.6): new install, upgrade, nuclear wipe, validate ----------
+# Nothing on a host that already has an installation is overwritten or removed unless one of these four is chosen, by the
+# menu or by its flag. Unattended runs with no flag stop and say which flags exist.
+is_interactive() { [[ -t 0 || "${OBS_INTERACTIVE:-}" == yes ]] && ! $UNATTENDED; }
+host_label() { echo "${OBS_HOST_LABEL:-$(hostname -s 2>/dev/null || hostname)}"; }
+docker_ok() { command -v docker >/dev/null 2>&1; }
+dir_version() { sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$1/package.json" 2>/dev/null | head -1; }
+env_of() { sed -n "s/^$2=//p" "$1/.env" 2>/dev/null | tail -1; }   # env_of <dir> <KEY>
+stack_of() { local p; p=$(env_of "$1" COMPOSE_PROJECT_NAME); echo "${p:-gt-edge-em}"; }
+running_count() { docker_ok && (cd "$1" && docker compose -p "$2" ps --status running -q 2>/dev/null | wc -l | tr -d ' ') || echo 0; }
+
+# names that belong to one installation: the default one keeps the usual names, a side-by-side one gets its own
+names_for_stack() {
+  STACK_NAME="$1"
+  if [[ "$STACK_NAME" == gt-edge-em ]]; then SERVICE_NAME=gt-edge-endpoint-manager; LAUNCHD_LABEL=ai.gtedge.endpoint-manager; HOST_CMD="$BIN_DIR/gt-edge-em"; MAC_LOG_DIR=/Library/Logs/gt-edge-em
+  else local sfx="${STACK_NAME#gt-edge-em-}"; SERVICE_NAME="gt-edge-endpoint-manager-$sfx"; LAUNCHD_LABEL="ai.gtedge.endpoint-manager.$sfx"; HOST_CMD="$BIN_DIR/gt-edge-em-$sfx"; MAC_LOG_DIR="/Library/Logs/gt-edge-em-$sfx"; fi
+}
+
+# Finds what is already on this host. Sets EXISTING_DIRS (GT Edge Endpoint Manager folders), EXIST_LEGACY (GT Log Server,
+# see LEGACY_DIR) and EXIST_LEFT (pieces without a folder: a service, a data folder, a database volume). Returns 0 when anything is there.
+detect_existing() {
+  EXISTING_DIRS=(); EXIST_LEGACY=false; EXIST_LEFT=()
+  local d seen=" "
+  for d in "$INSTALL_DIR" "$OPT_ROOT/gt-edge-em" "$OPT_ROOT"/gt-edge-em-*; do
+    [[ -f "$d/.env" && -f "$d/docker-compose.yml" ]] || continue
+    [[ "$seen" == *" $d "* ]] && continue; seen="$seen$d "; EXISTING_DIRS+=("$d")
+  done
+  [[ -n "$LEGACY_DIR" ]] && EXIST_LEGACY=true
+  if [[ ${#EXISTING_DIRS[@]} -eq 0 ]]; then
+    [[ -f "$SYSTEMD_DIR/$SERVICE_NAME.service" ]] && EXIST_LEFT+=("service $SERVICE_NAME")
+    [[ -e "$LIB_ROOT/$STACK_NAME" ]] && EXIST_LEFT+=("data folder $LIB_ROOT/$STACK_NAME")
+    [[ -e "$ETC_ROOT/$STACK_NAME" ]] && EXIST_LEFT+=("key folder $ETC_ROOT/$STACK_NAME")
+    if docker_ok && docker volume inspect "${STACK_NAME}_pgdata" >/dev/null 2>&1; then EXIST_LEFT+=("database volume ${STACK_NAME}_pgdata"); fi
+    [[ -d "$INSTALL_DIR" && -n "$(ls -A "$INSTALL_DIR" 2>/dev/null)" ]] && EXIST_LEFT+=("folder $INSTALL_DIR (not an installation, but not empty)")
+  fi
+  [[ ${#EXISTING_DIRS[@]} -gt 0 ]] || $EXIST_LEGACY || [[ ${#EXIST_LEFT[@]} -gt 0 ]]
+}
+describe_existing() {
+  info "An installation already exists on this host:"
+  local d n
+  for d in "${EXISTING_DIRS[@]+"${EXISTING_DIRS[@]}"}"; do
+    n=$(running_count "$d" "$(stack_of "$d")")
+    echo "    $PRODUCT_NAME $(dir_version "$d") in $d (project $(stack_of "$d"), $([[ "$n" -gt 0 ]] && echo "running" || echo "not running"), database: $(env_of "$d" OBS_PGDATA)$([[ -n "$(env_of "$d" OBS_PGDATA)" ]] || echo "Docker volume"))"
+  done
+  if $EXIST_LEGACY; then n=$(running_count "$LEGACY_DIR" "$(legacy_env COMPOSE_PROJECT_NAME)"); echo "    GT Log Server $(dir_version "$LEGACY_DIR") in $LEGACY_DIR (project $(legacy_env COMPOSE_PROJECT_NAME), $([[ "$n" -gt 0 ]] && echo running || echo "not running"))"; fi
+  local x; for x in "${EXIST_LEFT[@]+"${EXIST_LEFT[@]}"}"; do echo "    left over: $x"; done
+  return 0
+}
+print_existing_flags() {
+  echo "  Nothing was changed. Choose what to do:"
+  echo "    sudo ./install-gt-edge-endpoint-manager.sh --new-install [--dir <folder>] [--port <port>]   a second installation next to it"
+  echo "    sudo ./install-gt-edge-endpoint-manager.sh --upgrade                                      keep the data, use this release"
+  echo "    sudo ./install-gt-edge-endpoint-manager.sh --wipe --confirm \"NUCLEAR WIPE $(host_label)\"     backup, remove everything, install clean"
+  echo "    sudo ./install-gt-edge-endpoint-manager.sh --validate-and-reset-admin [email]             check it and get a new super admin password"
+}
+
+# Which installation an action works on (--dir, or the only one, or ask).
+pick_existing() {
+  local d
+  if [[ ${#EXISTING_DIRS[@]} -eq 0 && -f "$INSTALL_DIR/.env" && -f "$INSTALL_DIR/docker-compose.yml" ]]; then names_for_stack "$(stack_of "$INSTALL_DIR")"; return 0; fi
+  if $DIR_GIVEN; then
+    for d in "${EXISTING_DIRS[@]+"${EXISTING_DIRS[@]}"}"; do [[ "$d" == "${INSTALL_DIR%/}" ]] && { names_for_stack "$(stack_of "$d")"; return 0; }; done
+    die "No installation in $INSTALL_DIR."
+  fi
+  [[ ${#EXISTING_DIRS[@]} -gt 0 ]] || return 1
+  if [[ ${#EXISTING_DIRS[@]} -gt 1 ]]; then
+    if ! is_interactive; then die "More than one installation exists (${EXISTING_DIRS[*]}). Say which with --dir <folder>."; fi
+    local i=1; for d in "${EXISTING_DIRS[@]}"; do echo "  $i) $d"; i=$((i+1)); done
+    ask "Which installation" "1"; [[ "$REPLY" =~ ^[0-9]+$ && "$REPLY" -ge 1 && "$REPLY" -le ${#EXISTING_DIRS[@]} ]] || die "Not a choice: $REPLY"
+    INSTALL_DIR="${EXISTING_DIRS[$((REPLY-1))]}"
+  else INSTALL_DIR="${EXISTING_DIRS[0]}"; fi
+  names_for_stack "$(stack_of "$INSTALL_DIR")"
+}
+
+existing_menu() {
+  echo ""; echo "What would you like to do?"
+  echo "  1) New install, side by side (its own folder, name and port; what is here is not touched)"
+  echo "  2) Upgrade (keeps all data and settings; also moves GT Log Server from /opt/gt-log)"
+  echo "  3) Nuclear wipe (backup first, then removes everything here and installs clean)"
+  echo "  4) Validate the installation and generate a new super admin password"
+  echo "  5) Other: add a user, Desktop config file, Google Workspace sign-in"
+  echo "  6) Quit"
+  ask "Choose" ""
+  case "$REPLY" in
+    1) ACTION=new-install ;; 2) ACTION=upgrade ;; 3) ACTION=wipe ;; 4) ACTION=validate-admin ;;
+    5) echo "  1) Add a user   2) Create a Desktop config file   3) Set up Google Workspace sign-in   4) Back"; ask "Choose" "4"
+       case "$REPLY" in 1) ACTION=add-user ;; 2) ACTION=desktop-config ;; 3) ACTION=configure-sso ;; *) existing_menu ;; esac ;;
+    6|q|Q) exit 0 ;; *) die "Nothing chosen. Nothing was changed." ;;
+  esac
+}
+
+# ----- 1. New install, side by side -----
+port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+side_by_side_setup() {
+  local d="${INSTALL_DIR%/}" n base used="" x pt
+  if ! $DIR_GIVEN; then
+    n=2; base="$OPT_ROOT/gt-edge-em"; d="$base-$n"; while [[ -e "$d" ]]; do n=$((n+1)); d="$base-$n"; done
+    if is_interactive; then ask "Folder for the new installation" "$d"; d="${REPLY%/}"; fi
+  fi
+  [[ "$d" == /* ]] || die "Use a full folder path: $d"
+  [[ ! -f "$d/.env" ]] || die "$d already holds an installation. The installer never overwrites one: use --upgrade, --wipe, or another --dir."
+  [[ -z "$(ls -A "$d" 2>/dev/null)" ]] || die "$d is not empty. Choose an empty or new folder (--dir)."
+  INSTALL_DIR="$d"
+  local sfx; sfx=$(basename "$d" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-' | sed 's/^-*//; s/-*$//'); sfx="${sfx#gt-edge-em-}"; [[ -n "$sfx" && "$sfx" != gt-edge-em ]] || sfx=alt
+  names_for_stack "gt-edge-em-$sfx"
+  for x in "${EXISTING_DIRS[@]+"${EXISTING_DIRS[@]}"}"; do
+    [[ "$(stack_of "$x")" != "$STACK_NAME" ]] || die "The compose project name $STACK_NAME is already used by $x. Choose another folder name."
+    pt=$(env_of "$x" OBS_PUBLISHED_PORT); used="$used ${pt:-8088}"
+  done
+  if $EXIST_LEGACY; then pt=$(legacy_env OBS_PUBLISHED_PORT); used="$used ${pt:-8088}"; fi
+  if [[ -z "$SIDE_PORT" ]]; then
+    SIDE_PORT=8089; while port_in_use "$SIDE_PORT" || [[ " $used " == *" $SIDE_PORT "* ]]; do SIDE_PORT=$((SIDE_PORT+1)); done
+    if is_interactive; then ask "Port for the new installation" "$SIDE_PORT"; SIDE_PORT="$REPLY"; fi
+  fi
+  [[ "$SIDE_PORT" =~ ^[0-9]+$ && "$SIDE_PORT" -ge 1024 && "$SIDE_PORT" -le 65535 ]] || die "Port must be a number from 1024 to 65535: $SIDE_PORT"
+  [[ " $used " != *" $SIDE_PORT "* ]] || die "Port $SIDE_PORT belongs to the installation that is already here. Choose another with --port."
+  ! port_in_use "$SIDE_PORT" || die "Port $SIDE_PORT is already in use on this host. Choose another with --port."
+  KEEP_PG_VOLUME="${STACK_NAME}_pgdata"; KEEP_DREMIO_VOLUME="${STACK_NAME}_dremio"
+  echo ""; info "New installation next to the existing one (the existing one is not touched):"
+  echo "    folder $INSTALL_DIR, compose project $STACK_NAME, port $SIDE_PORT, service $SERVICE_NAME, command $(basename "$HOST_CMD")"
+}
+
+# ----- shared: safety dump and admin -----
+# dump_db <folder> <stack> <file>: pg_dump of the database through its own container (record contents stay encrypted)
+dump_db() {
+  local dir="$1" stack="$2" file="$3"
+  docker_ok || return 1
+  if [[ -z "$(cd "$dir" && docker compose -p "$stack" ps --status running -q db 2>/dev/null)" ]]; then
+    (cd "$dir" && docker compose -p "$stack" up -d db >/dev/null 2>&1) || true
+    local i; for i in 1 2 3 4 5 6 7 8 9 10; do (cd "$dir" && docker compose -p "$stack" exec -T db pg_isready -q >/dev/null 2>&1) && break; sleep 3; done
+  fi
+  if (cd "$dir" && docker compose -p "$stack" exec -T db pg_dump -U obs -d obs) | gzip > "$file" && [[ -s "$file" ]]; then chmod 600 "$file"; return 0; fi
+  rm -f "$file"; return 1
+}
+
+# A super admin is always there after an upgrade or a migration (0.6.6): a GT Log Server before 0.6.2 never had one, and
+# the console is only reachable with the setup token without it. When there is no active super admin with a password, one
+# is created and its password is shown once (interactive: it asks for the email, default admin@gt-edge-em.local;
+# unattended: OBS_ADMIN_EMAIL or the default, password in a root-only file). An existing admin is never changed here.
+ensure_admin() {
+  local out; out=$(dc exec -T app node src/cli.js list-users 2>/dev/null || true)
+  if grep -Eq $'\tadmin\tactive\tpassword\t' <<<"$out"; then ok "A super admin with a password exists"; return 0; fi
+  warn "No active super admin with a password was found, so one is created now."
+  ADMIN_SHOWN=false; setup_admin
+  if [[ "${ADMIN_SHOWN:-false}" == true ]]; then info "Sign in at $PUBLIC_URL as ${ADMIN_EMAIL:-the super admin} with the password shown above (you choose a new one at first sign-in)."; fi
+}
+
+# ----- 2. Upgrade -----
+merge_env_defaults() {   # settings added by a newer release: copy their defaults into .env, never change a value that is there
+  local env="$INSTALL_DIR/.env" ex="$INSTALL_DIR/.env.example" line key n=0
+  [[ -f "$ex" ]] || return 0
+  while IFS= read -r line; do
+    [[ "$line" =~ ^([A-Z][A-Z0-9_]*)= ]] || continue; key="${BASH_REMATCH[1]}"
+    grep -q "^$key=" "$env" || { [[ $n -eq 0 ]] && printf '\n# new settings added by the %s upgrade\n' "$INSTALLER_VERSION" >> "$env"; echo "$line" >> "$env"; n=$((n+1)); }
+  done < "$ex"
+  [[ $n -eq 0 ]] || info "$n new setting(s) added to .env with their default values"
+}
+upgrade_em() {
+  local here old_v new_v ts bk code
+  here="$SCRIPT_DIR"
+  [[ "$here" != "${INSTALL_DIR%/}" ]] || die "Run the upgrade from a fresh copy of the repository, not from the installed folder: git clone $SOURCE_REPO && cd GT-Edge-Endpoint-Manager && sudo ./install-gt-edge-endpoint-manager.sh --upgrade"
+  [[ -f "$here/package.json" && -f "$here/docker-compose.yml" ]] || die "This installer is not next to the server files. Clone the repository and run it from there: git clone $SOURCE_REPO"
+  load_install
+  old_v=$(dir_version "$INSTALL_DIR"); new_v=$(dir_version "$here"); [[ -n "$new_v" ]] || new_v="$INSTALLER_VERSION"
+  echo ""; info "Upgrade: $PRODUCT_NAME ${old_v:-unknown} to $new_v in $INSTALL_DIR"
+  echo "  1. a database dump and a copy of the current code are saved to $MIGRATION_BACKUP_DIR (root only)"
+  echo "  2. the new code replaces the old; settings (.env), secrets, certificates, Desktop configs and the database are kept"
+  echo "  3. the service restarts; if it does not come up healthy the previous code is put back"
+  echo "  4. validation runs, and a super admin is created if there is none"
+  [[ "$old_v" != "$new_v" ]] || warn "The installed version is already $new_v; the files are put in place again."
+  if ! $UNATTENDED; then yesno "Upgrade now?" "y" || die "Not upgraded. Nothing was changed."; fi
+  ts=$(date +%Y%m%d-%H%M%S); mkdir -p "$MIGRATION_BACKUP_DIR"; chmod 700 "$MIGRATION_BACKUP_DIR"
+  bk="$MIGRATION_BACKUP_DIR/pre-upgrade-$ts.sql.gz"; code="$MIGRATION_BACKUP_DIR/pre-upgrade-code-$ts.tar.gz"
+  if dump_db "$INSTALL_DIR" "$STACK_NAME" "$bk"; then ok "Database dump saved: $bk ($(du -h "$bk" | cut -f1); record contents in it stay encrypted)"
+  else $UNATTENDED && die "The database dump failed, so nothing was changed. Is the server running? (docker compose ps in $INSTALL_DIR)"; yesno "The database dump failed. Continue without it?" "n" || die "Stopped before changing anything"; fi
+  local p keep=(); for p in "${CODE_PATHS[@]}"; do [[ -e "$INSTALL_DIR/$p" ]] && keep+=("$p"); done
+  tar -C "$INSTALL_DIR" -czf "$code" "${keep[@]}" && chmod 600 "$code" && ok "Current code saved: $code"
+  unlock_code_files
+  for p in src public migrations scripts client deploy release; do rm -rf "${INSTALL_DIR:?}/$p"; done   # no stale file may remain: the signed list covers every file
+  place_files
+  merge_env_defaults
+  info "Building and starting $PRODUCT_NAME $new_v"
+  if ! { dc build -q && dc up -d && WAIT_NO_DIE=true wait_healthy "${PROFILE[@]}"; }; then
+    err "The upgraded service did not come up healthy. Putting the previous code back."
+    unlock_code_files; for p in src public migrations scripts client deploy release; do rm -rf "${INSTALL_DIR:?}/$p"; done
+    tar -C "$INSTALL_DIR" -xzf "$code"; dc build -q >/dev/null 2>&1 || true; dc up -d >/dev/null 2>&1 || true; lock_code_files
+    die "Upgrade rolled back to ${old_v:-the previous code}. Your data was not changed. The dump ($bk) and the old code ($code) are kept. Send the output above to GT Edge support."
+  fi
+  create_systemd_service
+  lock_code_files
+  ok "Upgraded to $new_v"
+  ensure_admin
+  validate_install || warn "Some checks failed. Details above; run again any time with: sudo ./install-gt-edge-endpoint-manager.sh --validate"
+  echo ""; ok "Upgrade finished: $PRODUCT_NAME $new_v at ${PUBLIC_URL:-$INSTALL_DIR}. Safety copies: $bk and $code"
+}
+upgrade_existing() {
+  docker_ok || die "Docker is not installed. Nothing to upgrade."
+  if [[ ${#EXISTING_DIRS[@]} -gt 0 ]]; then
+    pick_existing; check_root; check_os; check_resources; check_cpu; check_machine_id
+    upgrade_em
+    if $EXIST_LEGACY; then warn "GT Log Server in $LEGACY_DIR is still there and was not touched. Remove it (and its data) on purpose with: sudo ./install-gt-edge-endpoint-manager.sh --wipe"; fi
+  elif $EXIST_LEGACY; then
+    $UNATTENDED && MIGRATE=true
+    migrate_legacy
+  elif $MIGRATE; then die "No GT Log Server installation found to migrate (looked in /opt/gt-log and /opt/gt-obs; use --from <dir>)"
+  else die "There is no installation to upgrade on this host. Run without options for a new install."; fi
+}
+
+# ----- 3. Nuclear wipe -----
+safe_path() { [[ "$1" =~ ^/[^/]+/[^/]+ && "$1" != "${HOME:-/root}" && "$1" != /home/* && "$1" != /usr/* && "$1" != /var && "$1" != /var/lib && "$1" != /etc ]]; }
+# backup_install <folder> <stack> <label> <backup dir>: database dump and configuration (settings, secrets, certificates, Desktop configs)
+backup_install() {
+  local dir="$1" stack="$2" label="$3" dest="$4" n=0 items=() x
+  if dump_db "$dir" "$stack" "$dest/$label-database.sql.gz"; then ok "Database dump: $dest/$label-database.sql.gz ($(du -h "$dest/$label-database.sql.gz" | cut -f1))"; n=$((n+1))
+  else warn "Could not dump the database of $label"; WIPE_BACKUP_FAILED=true; fi
+  for x in .env secrets certs desktop-configs; do [[ -e "$dir/$x" ]] && items+=("$x"); done
+  if [[ ${#items[@]} -gt 0 ]] && tar -C "$dir" -czf "$dest/$label-config.tar.gz" "${items[@]}" && chmod 600 "$dest/$label-config.tar.gz"; then ok "Configuration: $dest/$label-config.tar.gz (settings, secrets, certificates; root only)"; n=$((n+1))
+  else warn "Could not save the configuration of $label"; WIPE_BACKUP_FAILED=true; fi
+}
+# remove_install <folder> <stack> <unit> <host command...>: stops it and removes its containers, volumes, encrypted volume, service and folder
+remove_install() {
+  local dir="$1" stack="$2" unit="$3"; shift 3
+  local prof=(--profile cloudflare --profile dremio) pgdata mnt vol x lib
+  pgdata=$(env_of "$dir" OBS_PGDATA)
+  systemctl disable --now "$unit.service" >/dev/null 2>&1 || true; rm -f "$SYSTEMD_DIR/$unit.service"
+  if [[ "$OS" == Darwin ]]; then launchctl bootout system "$LAUNCHD_DIR/$LAUNCHD_LABEL.plist" >/dev/null 2>&1 || true; rm -f "$LAUNCHD_DIR/$LAUNCHD_LABEL.plist"; fi
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  (cd "$dir" && docker compose -p "$stack" "${prof[@]}" down -v --remove-orphans >/dev/null 2>&1) || true
+  for vol in "${stack}_pgdata" "${stack}_dremio" "$(env_of "$dir" OBS_PG_VOLUME)" "$(env_of "$dir" OBS_DREMIO_VOLUME)"; do [[ -n "$vol" ]] && docker volume rm -f "$vol" >/dev/null 2>&1 || true; done
+  docker image rm -f gt-edge-endpoint-manager:local gt-log-server:local gt-obs-server:local >/dev/null 2>&1 || true
+  if [[ -n "$pgdata" ]]; then   # encrypted database volume: unmount, close, forget, and remove its image and key
+    mnt=$(dirname "$pgdata"); lib=$(basename "$(dirname "$mnt")")
+    if [[ "$mnt" == "$LIB_ROOT"/gt-*/pgdata && "$lib" =~ ^gt-(edge-em|log|obs)(-[a-z0-9-]+)?$ ]]; then
+      umount "$mnt" >/dev/null 2>&1 || true; cryptsetup close "$lib-pgdata" >/dev/null 2>&1 || true
+      [[ -f "$ETC_ROOT/crypttab" ]] && sed -i "/^$lib-pgdata /d" "$ETC_ROOT/crypttab"
+      [[ -f "$ETC_ROOT/fstab" ]] && sed -i "\\#^/dev/mapper/$lib-pgdata #d" "$ETC_ROOT/fstab"
+      rm -rf "${LIB_ROOT:?}/$lib" "${ETC_ROOT:?}/$lib"; ok "Encrypted database volume removed ($mnt)"
+    else warn "The database folder $pgdata is not one this installer created; it was left in place."; fi
+  fi
+  for x in "$@"; do rm -f "$x"; done
+  if safe_path "$dir"; then
+    [[ "$OS" == Linux ]] && command -v chattr >/dev/null 2>&1 && chattr -R -i "$dir" 2>/dev/null || true
+    rm -rf "$dir"; ok "Removed $dir (containers, volumes and service too)"
+  else warn "Not removing $dir (it does not look like an installation folder)"; fi
+}
+wipe_existing() {
+  check_root; docker_ok || die "Docker is not installed. Nothing to wipe."
+  local d phrase typed ts dest n_targets=0 first_dir="" first_stack="" first_port=""
+  [[ ${#EXISTING_DIRS[@]} -gt 0 ]] || $EXIST_LEGACY || [[ ${#EXIST_LEFT[@]} -gt 0 ]] || die "There is nothing to wipe on this host."
+  # which installations: --dir narrows it to that one; otherwise every one found
+  local targets=(); if $DIR_GIVEN && [[ ${#EXISTING_DIRS[@]} -gt 0 ]]; then for d in "${EXISTING_DIRS[@]}"; do [[ "$d" == "${INSTALL_DIR%/}" ]] && targets+=("$d"); done; else targets=("${EXISTING_DIRS[@]+"${EXISTING_DIRS[@]}"}"); fi
+  echo ""; err "NUCLEAR WIPE: this permanently removes, on this host:"
+  for d in "${targets[@]+"${targets[@]}"}"; do echo "    $PRODUCT_NAME in $d: its containers, database (all users, records, audit trail), keys, settings, certificates, Desktop configs, service and encrypted volume"; n_targets=$((n_targets+1)); done
+  local legacy_in=$EXIST_LEGACY; if $DIR_GIVEN && [[ ${#targets[@]} -gt 0 ]]; then legacy_in=false; fi
+  if $legacy_in; then echo "    GT Log Server in $LEGACY_DIR: its containers, database, secrets, service and encrypted volume"; n_targets=$((n_targets+1)); fi
+  local x; for x in "${EXIST_LEFT[@]+"${EXIST_LEFT[@]}"}"; do echo "    left over: $x"; done
+  echo "  Paired GT Edge Desktop apps will stop reporting until they are enrolled again on the new server."
+  # a backup first, always: database dump plus configuration
+  ts=$(date +%Y%m%d-%H%M%S); dest="$MIGRATION_BACKUP_DIR/wipe-$ts"; mkdir -p "$dest"; chmod 700 "$MIGRATION_BACKUP_DIR" "$dest"
+  WIPE_BACKUP_FAILED=false
+  echo ""; info "Backup first (kept after the wipe):"
+  for d in "${targets[@]+"${targets[@]}"}"; do backup_install "$d" "$(stack_of "$d")" "$(basename "$d")" "$dest"; done
+  if $legacy_in; then backup_install "$LEGACY_DIR" "$(legacy_env COMPOSE_PROJECT_NAME)" "$(basename "$LEGACY_DIR")" "$dest"; fi
+  echo ""; echo -e "${GREEN}  BACKUP FOLDER: $dest${NC}   (root only; the database dump and the configuration together restore everything, see docs/BACKUP.md)"
+  if $WIPE_BACKUP_FAILED; then
+    if $UNATTENDED && [[ ! "${OBS_WIPE_SKIP_BACKUP:-}" =~ ^(yes|true|1)$ ]]; then die "The backup is incomplete, so nothing was removed. (Set OBS_WIPE_SKIP_BACKUP=yes only if you accept losing the data.)"; fi
+    $UNATTENDED || yesno "The backup is incomplete (see above). Wipe anyway and lose that data?" "n" || die "Stopped. Nothing was removed."
+  fi
+  # a strong confirmation, typed
+  phrase="NUCLEAR WIPE $(host_label)"
+  if [[ -n "$CONFIRM_PHRASE" ]]; then typed="$CONFIRM_PHRASE"
+  elif is_interactive; then echo ""; echo "  To remove everything listed above, type exactly:  $phrase"; read -r -p "  > " typed
+  else die "Not wiped. Nothing was removed. Add:  --confirm \"$phrase\"  (the backup above was already taken)"; fi
+  [[ "$typed" == "$phrase" ]] || die "That is not the confirmation phrase. Nothing was removed (the backup is in $dest)."
+  # remove
+  echo ""; info "Removing"
+  for d in "${targets[@]+"${targets[@]}"}"; do
+    local st; st=$(stack_of "$d"); names_for_stack "$st"
+    [[ -n "$first_dir" ]] || { first_dir="$d"; first_stack="$st"; first_port=$(env_of "$d" OBS_PUBLISHED_PORT); }
+    remove_install "$d" "$st" "$SERVICE_NAME" "$HOST_CMD"
+  done
+  if [[ ${#targets[@]} -eq 0 && ${#EXIST_LEFT[@]} -gt 0 ]]; then remove_leftovers; fi
+  if $legacy_in; then
+    local lst; lst=$(legacy_env COMPOSE_PROJECT_NAME); lst="${lst:-gt-obs}"
+    remove_install "$LEGACY_DIR" "$lst" gt-log "$BIN_DIR/gt-log" "$BIN_DIR/gt-obs"; rm -f "$SYSTEMD_DIR/gt-obs.service"
+  fi
+  names_for_stack gt-edge-em
+  ok "Wiped. The backup stays in $dest"
+  EXISTING_DIRS=(); EXIST_LEGACY=false; LEGACY_DIR=""; EXIST_LEFT=(); SIDE_PORT=""; KEEP_PG_VOLUME=""; KEEP_DREMIO_VOLUME=""
+  if [[ -n "$first_dir" ]]; then   # a clean install goes where the wiped one was, with its names and port
+    INSTALL_DIR="$first_dir"; names_for_stack "$first_stack"
+    if [[ "$first_stack" != gt-edge-em ]]; then SIDE_PORT="$first_port"; KEEP_PG_VOLUME="${first_stack}_pgdata"; KEEP_DREMIO_VOLUME="${first_stack}_dremio"; fi
+  fi
+}
+# pieces of an installation whose folder is already gone (a service, a data folder, a database volume)
+remove_leftovers() {
+  local x="$STACK_NAME"
+  systemctl disable --now "$SERVICE_NAME.service" >/dev/null 2>&1 || true; rm -f "$SYSTEMD_DIR/$SERVICE_NAME.service"; systemctl daemon-reload >/dev/null 2>&1 || true
+  docker volume rm -f "${x}_pgdata" "${x}_dremio" >/dev/null 2>&1 || true
+  if [[ -d "$LIB_ROOT/$x/pgdata" ]]; then umount "$LIB_ROOT/$x/pgdata" >/dev/null 2>&1 || true; cryptsetup close "$x-pgdata" >/dev/null 2>&1 || true
+    [[ -f "$ETC_ROOT/crypttab" ]] && sed -i "/^$x-pgdata /d" "$ETC_ROOT/crypttab"; [[ -f "$ETC_ROOT/fstab" ]] && sed -i "\\#^/dev/mapper/$x-pgdata #d" "$ETC_ROOT/fstab"; fi
+  rm -rf "${LIB_ROOT:?}/$x" "${ETC_ROOT:?}/$x"; rm -f "$HOST_CMD"
+  ok "Left-over pieces removed (service, data folder, database volume)"
+}
+
+# ----- 4. Validate and generate a new super admin password -----
+validate_and_reset_admin() {
+  pick_existing || die "No installation found. Run without options for a new install."
+  load_install
+  info "Step 1 of 2: validating the installation"
+  validate_install || true
+  local f1=$VAL_FAIL
+  echo ""; info "Step 2 of 2: super admin (created if there is none, otherwise its password is reset)"
+  ACTION=reset-admin; ADMIN_SHOWN=false
+  setup_admin "${ACTION_ARGS[0]:-}"
+  echo ""; validate_install >/dev/null 2>&1 || true
+  if [[ $VAL_FAIL -eq 0 ]]; then ok "Validation now: all checks passed ($VAL_PASS passed, $VAL_WARN note(s)); before the change $f1 failed"; else warn "Validation now: $VAL_FAIL check(s) still fail (run --validate for details); before the change $f1 failed"; fi
 }
 
 run_action() {
   resolve_names; mac_env; check_root
-  [[ -z "$LEGACY_DIR" ]] || die "This host still has GT Log Server in $LEGACY_DIR. Migrate it first: sudo ./install-gt-edge-endpoint-manager.sh --migrate"
-  command -v docker >/dev/null || die "Docker is not installed. Run: sudo ./install-gt-edge-endpoint-manager.sh"
+  docker_ok || die "Docker is not installed. Run: sudo ./install-gt-edge-endpoint-manager.sh"
+  # an action works on the installation that exists (the one in --dir, or the only one, or it asks)
+  detect_existing || true
+  if [[ ${#EXISTING_DIRS[@]} -gt 0 ]]; then pick_existing
+  elif $EXIST_LEGACY; then die "This host still has GT Log Server in $LEGACY_DIR and no $PRODUCT_NAME yet. Upgrade first: sudo ./install-gt-edge-endpoint-manager.sh --upgrade"; fi
   load_install
   case "$ACTION" in
     validate) validate_install ;;
+    validate-admin) validate_and_reset_admin ;;
     reset-admin) setup_admin "${ACTION_ARGS[0]:-}" ;;
     add-user) add_user_cli ;;
     desktop-config) desktop_config_cli ;;
@@ -1139,9 +1486,23 @@ main() {
   resolve_names
   mac_env
   header
-  if [[ -n "$LEGACY_DIR" && -z "$ACTION" ]]; then migrate_legacy; exit 0; fi
-  $MIGRATE && die "No GT Log Server installation found to migrate (looked in /opt/gt-log and /opt/gt-obs; use --from <dir>)"
-  if [[ -z "$ACTION" && -t 0 && -f "$INSTALL_DIR/.env" ]] && ! $UNATTENDED; then menu; fi
+  # --migrate (and --from) are --upgrade for a GT Log Server installation
+  if $MIGRATE && [[ -z "$ACTION" ]]; then ACTION=upgrade; fi
+  if [[ -z "$ACTION" || "$ACTION" == new-install || "$ACTION" == upgrade || "$ACTION" == wipe ]]; then
+    local found=false; detect_existing && found=true
+    # 0.6.6: something is already here. Never overwrite it silently: ask (or stop) unless an option says what to do.
+    if $found && [[ -z "$ACTION" ]]; then
+      describe_existing
+      if $UNATTENDED && [[ "${OBS_MIGRATE:-}" =~ ^(yes|true|1)$ && ${#EXISTING_DIRS[@]} -eq 0 ]] && $EXIST_LEGACY; then ACTION=upgrade; MIGRATE=true
+      elif is_interactive; then existing_menu
+      else echo ""; err "An installation already exists, so this run would overwrite or collide with it."; print_existing_flags; exit 2; fi
+    fi
+    case "$ACTION" in
+      upgrade) detect_existing || true; upgrade_existing; exit 0 ;;
+      wipe) detect_existing || true; wipe_existing; $NO_REINSTALL && exit 0; ACTION="" ;;
+      new-install) if $found; then side_by_side_setup; fi; ACTION="" ;;   # with nothing here yet it is the normal install
+    esac
+  fi
   if [[ -n "$ACTION" ]]; then run_action; exit $?; fi
   check_root; check_os; check_resources; check_cpu; check_machine_id
   if [[ -z "$MODE" ]]; then

@@ -32,6 +32,10 @@ The Deployment country must be locked first: a profile's data mode is this serve
 - **Chinese model families** (for example Qwen, DeepSeek, Kimi, GLM, MiniMax, ERNIE, Hunyuan, Doubao, Yi, InternLM, Baichuan) are never offered and are refused as custom models.
 - Web search is only possible in US Business (as in Desktop). Engines without `remote` mean local models only.
 
+## Required and locked sending (0.6.6)
+
+A profile may carry `send: { required, locked }` (console: "Require conversations be sent"). `required` forces `telemetry.enabled` and `telemetry.conversations` on and locks the send settings in Desktop; see docs/DESKTOP_CONFIG.md section 4.1. Profiles made before 0.6.6 have no `send` and behave as before.
+
 ## Signed document
 
 Desktop receives an envelope `{ documentJson, document, signature, alg: "Ed25519" }`. `documentJson` is the exact JSON text that was signed; `document` is the same, parsed. It looks like:

@@ -4,6 +4,36 @@ Called GT Log Server up to 0.6.4. Repository: https://github.com/GT-Edge-AI/GT-E
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
 
+## 0.6.6
+
+### Scope
+
+The installer finds an existing installation and asks what to do. New: required and locked conversation sending in signed configs and profiles, the model response shown and exported next to the prompt, and a console that refreshes itself every 10 seconds.
+
+### Changes
+
+- **Installer menu.** When an existing GT Edge Endpoint Manager, an old GT Log Server (`/opt/gt-log`, `/opt/gt-obs`) or leftovers are found, the installer lists them and offers: 1 new install (side by side, own folder, stack, port and database volume, nothing overwritten), 2 upgrade (keeps data, backup first, rollback if the new version is not healthy, migrates GT Log Server), 3 nuclear wipe (backup first, typed phrase `NUCLEAR WIPE <host>`, then clean install), 4 validate and new super admin password (shown once; creates the admin when none exists). Non-interactive flags: `--new-install`, `--upgrade`, `--wipe [--confirm ...] [--no-reinstall]`, `--validate-and-reset-admin`; `--validate`, `--reset-admin`, `--add-user`, `--desktop-config`, `--configure-sso`, `--migrate` work as before. An unattended run with an existing install and no flag stops and prints the flags.
+- **Super admin on upgrade and migration.** If no active super admin with a password exists afterwards, one is created automatically and its password shown once. Databases from before 0.6.2 end with an active super admin and `--validate` passing.
+- **Required and locked sending.** `send: { required, locked }` in signed `.gtlogcfg` files, enrollment answers and endpoint profiles. `required` forces telemetry and conversations on and locks the send toggle, server, key, fingerprint, "what to send" toggles and levels in Desktop. Console checkbox "Require conversations be sent" (Desktop config and endpoint profile), CLI `desktop-config --require-send`. Old configs and profiles stay valid (no `send` means not required, not locked). Schema: docs/DESKTOP_CONFIG.md section 4.1.
+- **Response stored and shown.** The Conversations table has a Response column, the opened thread shows the response, search covers prompt and response, and the CSV export has plain `prompt` and `response` columns. Turns sent without a response are accepted and shown as "none recorded". (GT Edge Desktop already sends `modelResponse` with the prompt; the server stored it, but the table and CSV did not show it.)
+- **Auto-refresh.** Conversations and Records refresh every 10 seconds by adding new rows on top; filters, search text, scroll position, older rows and opened records are kept. It waits while typing in search or while a record is open, and has a visible "Auto-refresh 10s" indicator with a Pause toggle (remembered in the browser). A text search is a snapshot until Search is pressed again.
+- Fixed: the installer copied no source files during an upgrade when run from another folder.
+
+### Security and audit impact
+
+- Wipe and upgrade take a database dump and a settings archive first; a wipe stops if the backup fails.
+- Reading conversation text by auto-refresh is audited the same way as other reads, and only newly shown turns are logged.
+- Migration `012_send_lock.sql` adds one nullable column. No data is rewritten.
+
+### Compatibility
+
+- Paired Desktop apps, API keys and the `/v1` API are unchanged. Configs made before 0.6.6 work.
+
+### Known limitations
+
+- Desktop enforcement of `send` locks is a GT Edge Desktop change (4.3.72). Until then Desktop ignores `send`.
+- Fixed responses already missing from stored turns cannot be added: the record chain is append-only.
+
 ## 0.6.5
 
 ### Scope

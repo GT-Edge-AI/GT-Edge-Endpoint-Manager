@@ -96,9 +96,10 @@
         <label>To <input name="until" type="datetime-local"></label>
         <button class="btn primary" type="submit">Search</button>
         <button class="btn" type="button" id="conv-export">Export CSV</button>
+        <span class="autorefresh" id="conv-auto"><span class="dot"></span><span class="label">Auto-refresh 10s</span><span class="state muted small"></span><button class="btn small" type="button" data-pause>Pause</button></span>
       </form>
       <div class="card"><p class="muted small">Each row is one prompt and response with the model and provider that produced it. Click a row to read it. Opening content is written to the admin audit log.</p>
-        <table id="conv-table"><thead><tr><th>#</th><th>Time</th><th>User</th><th>Device</th><th>Model</th><th>Provider</th><th>Thread</th><th>Prompt</th></tr></thead><tbody></tbody></table></div>
+        <table id="conv-table"><thead><tr><th>#</th><th>Time</th><th>User</th><th>Device</th><th>Model</th><th>Provider</th><th>Thread</th><th>Prompt</th><th>Response</th></tr></thead><tbody></tbody></table></div>
       <div id="conv-detail" class="card hidden"></div>
     </section>
 
@@ -124,6 +125,7 @@
         <button class="btn primary" type="submit">Search</button>
         <button class="btn" type="button" data-export="csv">Export CSV</button>
         <button class="btn" type="button" data-export="json">Export JSON</button>
+        <span class="autorefresh" id="rec-auto"><span class="dot"></span><span class="label">Auto-refresh 10s</span><span class="state muted small"></span><button class="btn small" type="button" data-pause>Pause</button></span>
       </form>
       <div class="card"><table id="records-table"><thead><tr><th>#</th><th>Time</th><th>Device</th><th>Type</th><th>Level / kind</th><th>Source / name</th><th>Message</th></tr></thead><tbody></tbody></table>
         <button id="more" class="btn hidden">Load older</button></div>

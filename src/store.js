@@ -486,6 +486,17 @@ function createStore(db, cipher, cfg, redactor) {
     let body; let contentType;
     if (format === 'csv') {
       const cols = ['seq', 'id', 'device_id', 'type', 'ts', 'received_at', 'level', 'kind', 'name', 'message', 'value', 'data', 'actor', 'model', 'provider', 'conversation_id', 'hv', 'prev_hash', 'hash'];
+      // 0.6.6: conversation exports also get the prompt and the response as plain columns (the same text is still inside "data")
+      if (rows.some((r) => r.type === 'conversation')) {
+        cols.push('prompt', 'response');
+        for (const r of rows) {
+          if (r.type !== 'conversation') continue;
+          let d = r.data; if (typeof d === 'string') { try { d = JSON.parse(d); } catch (_) { d = null; } }
+          if (!d) continue;
+          r.prompt = Array.isArray(d.messages) ? d.messages.map((m) => `${m.role}: ${m.content}`).join('\n') : '';
+          r.response = d.response == null ? '' : d.response;
+        }
+      }
       const esc = (v) => { if (v == null) return ''; const s = String(v); return /[",\n\r]/.test(s) || /^[=+\-@\t]/.test(s) ? '"' + (/^[=+\-@\t]/.test(s) ? "'" : '') + s.replace(/"/g, '""') + '"' : s; };
       body = cols.join(',') + '\n' + rows.map((r) => cols.map((c) => esc(r[c])).join(',')).join('\n') + '\n';
       contentType = 'text/csv; charset=utf-8';

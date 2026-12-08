@@ -35,6 +35,10 @@ Paired GT Edge Desktop apps keep working without any change: same address, same 
 
 GT Edge Endpoint Manager does not install next to GT Log Server (both use port 8088): the installer stops and asks you to migrate first.
 
+## 0.6.6: migration from the installer menu, and the super admin
+
+Run the 0.6.6 installer on the machine: it finds `/opt/gt-log` and offers **Upgrade** (option 2), which migrates the data, then keeps the old folder untouched as a backup. Databases from before 0.6.2 may have no super admin with a password: the migration now always ends with an active super admin. If there is none, the installer creates one and shows the password once. `--validate-and-reset-admin` does the same later. See DEPLOY.md, "Running the installer again".
+
 ## What else changed names
 
 - SIEM forwarding: Splunk sourcetypes `gtedge_em:<category>`, Elastic index `logs-gtedge_em-default` and the `gtedge_em` field, Sumo category `gtedge-em/server`, syslog app name `gt-edge-endpoint-manager` and structured data `gtedgeem@32473`, Datadog source `gt-edge-endpoint-manager`, webhook headers `X-GTEdge-EM-Signature`, `X-GTEdge-EM-Timestamp` and `X-GTEdge-EM-Batch-Id`. Destinations you set up keep the values saved in them; update searches and receivers that match the old names.
