@@ -91,7 +91,7 @@ function createProfiles({ db, store, signer, deployment, integrity = () => ({ st
   const serverMode = async () => { const r = await deployment.get(); return r ? { mode: r.mode, country: r.country, serverId: r.server_id } : null; };
   async function sign(id, name, version, profile) {
     const s = await signer(); const dep = await serverMode();
-    const doc = { type: 'gt-edge-em-endpoint-profile', v: 1, profileId: id, name, version, issuedAt: new Date().toISOString(), serverId: dep ? dep.serverId : null, deployment: dep ? { country: dep.country, mode: dep.mode } : null, signerKeyId: s.keyId, profile };
+    const doc = { type: 'gt-edge-em-endpoint-profile', v: 1, profileId: id, name, version, issuedAt: new Date().toISOString(), serverId: dep ? dep.serverId : null, deployment: dep ? { country: dep.country, mode: dep.mode, region: dep.mode, isEu: dep.mode === 'eu' } : null, signerKeyId: s.keyId, profile };
     const text = JSON.stringify(doc); const sig = crypto.sign(null, Buffer.from(text, 'utf8'), s.privateKey).toString('base64url');
     return { doc: text, sig };
   }

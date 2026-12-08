@@ -111,7 +111,7 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
   // 0.6.4: the Deployment country lock (public: country and data mode only, never the host ID)
   async function publicDeployment() {
     if (!deployment) return null;
-    try { const r = await deployment.get(); return r ? { locked: true, country: r.country, countryName: r.country_name, mode: r.mode, modeLabel: (require('./regions').BY_ID[r.mode] || {}).label, lockedAt: new Date(r.locked_at).toISOString(), hostBound: true, serverId: r.server_id } : { locked: false }; } catch (_) { return null; }
+    try { const r = await deployment.get(); return r ? { locked: true, country: r.country, countryName: r.country_name, mode: r.mode, modeLabel: (require('./regions').BY_ID[r.mode] || {}).label, lockedAt: new Date(r.locked_at).toISOString(), hostBound: true, serverId: r.server_id, region: r.mode, isEu: r.mode === 'eu' } : { locked: false }; } catch (_) { return null; }
   }
   on('GET', '/api/deployment', async (req) => { await need(req); return [200, await deployment.status({ withLists: new URL(req.url, 'http://x').searchParams.get('lists') !== '0' })]; });
   on('POST', '/api/deployment/suggest', async (req) => { await need(req, 'admin'); return [200, await deployment.suggest(true)]; });
@@ -266,7 +266,7 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
     } catch (e) {
       const status = e.status || 500;
       if (status >= 500) log('error', `${req.method} ${url.pathname}: ${e.stack || e.message}`);
-      if (!res.headersSent) send(res, status, { ok: false, error: status >= 500 && !e.expose ? 'server error' : e.message, ...(e.retryAfter ? { retryAfterSeconds: e.retryAfter } : {}) }, e.retryAfter ? { 'retry-after': String(e.retryAfter) } : {});
+      if (!res.headersSent) send(res, status, { ok: false, error: status >= 500 && !e.expose ? 'server error' : e.message, ...(e.extra || {}), ...(e.retryAfter ? { retryAfterSeconds: e.retryAfter } : {}) }, e.retryAfter ? { 'retry-after': String(e.retryAfter) } : {});
       else res.end();
     }
   };

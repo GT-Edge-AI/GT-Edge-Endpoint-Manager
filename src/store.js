@@ -84,6 +84,7 @@ function normalize(type, item, deviceId, now, ctx = {}) {
       else if (kind === 'kill_switch') message = `Kill switch ${action}${item.scope ? ' (' + item.scope + ')' : ''}${item.reason ? ': ' + String(item.reason).slice(0, 300) : ''}${actor ? ' by ' + actor : ''}`;
       else if (API_KINDS.includes(kind)) message = [[item.method, rest.url || rest.endpoint || (item.host ? item.host + (rest.path || '') : '')].filter(Boolean).join(' ') || action, item.status != null && `-> ${item.status}`, (item.durationMs ?? item.ms) != null && `${item.durationMs ?? item.ms} ms`].filter(Boolean).join(' ');
       else if (kind === 'usage') message = [item.engine, item.model, item.totalTokens != null ? `${item.totalTokens} tokens` : null, item.ok === false ? 'failed' : null].filter(Boolean).join(' ') || 'usage';
+      else if (kind === 'system' && action === 'country_mode_change') { const m = (v) => (v && typeof v === 'object' ? [v.mode, v.country && `(${v.country})`].filter(Boolean).join(' ') : str(v, 40)) || '?'; message = `Country mode ${m(item.from)} to ${m(item.to)}${actor ? ' by ' + actor : ''}${item.reason ? ' [' + str(item.reason, 40) + ']' : ''}`; }
       else message = action;
     }
     return { ...base, kind, name: action, model, provider, message: scrub(message) || null, payload: { id: clientId, ...r } };
@@ -272,10 +273,32 @@ function createStore(db, cipher, cfg, redactor) {
       }
       catch (e) { rejected.push({ type: listType, index, error: e.message }); }
     });
+    // 0.6.7 EU mode (EU_MODE_CONTRACT.md): a host that switched to EU mode is not stored by an Endpoint Manager locked to a non-EU deployment.
+    // The one exception is the country-mode change itself: the change to EU is stored (and nothing else), and a change back out of EU mode is accepted and clears the mark.
+    const modeOf = (r) => { const p = r.payload || {}; const o = (v) => (v && typeof v === 'object' ? str(v.mode, 20) : str(v, 20)); return { from: o(p.from), to: o(p.to) }; };
+    const modeEvents = recs.filter((r) => r.type === 'event' && r.kind === 'system' && r.name === 'country_mode_change').sort((a, b) => a.ts.localeCompare(b.ts));
+    const lastTo = modeEvents.length ? modeEvents[modeEvents.length - 1] && modeOf(modeEvents[modeEvents.length - 1]).to : null;
+    const devMode = str(dev.mode, 20); const devCountry = str(dev.country, 8);
+    let lockMode = null; try { const l = await db.get('SELECT mode FROM deployment_lock WHERE id = 1'); lockMode = l ? l.mode : null; } catch (_) { lockMode = null; }
+    const nonEuEm = !!lockMode && lockMode !== 'eu';
+    let euReject = null;
+    if (nonEuEm) {
+      const prior = await db.get('SELECT moved_to_eu_at FROM devices WHERE id = $1', [deviceId]);
+      const marked = !!(prior && prior.moved_to_eu_at);
+      const backOut = lastTo && lastTo !== 'eu';
+      const goesEu = lastTo ? lastTo === 'eu' : devMode === 'eu';
+      if (marked && !backOut) {
+        await db.run('UPDATE devices SET eu_rejected = eu_rejected + 1, eu_last_rejected_at = now() WHERE id = $1', [deviceId]);
+        throw Object.assign(httpErr(409, 'This host is in EU mode. Send to an EU Endpoint Manager.'), { extra: { code: 'host_moved_to_eu' } });
+      }
+      if (!marked && goesEu) { const keep = modeEvents.filter((r) => modeOf(r).to === 'eu'); recs.length = 0; recs.push(...keep); euReject = 'mark'; }
+      if (marked && backOut) euReject = 'clear';
+    }
     // bind key to device on first use + upsert device row
     const app = dev.app || {};
     const lastSystem = recs.filter((r) => r.type === 'system').sort((a, b) => a.ts.localeCompare(b.ts)).pop();
     const backlog = backlogFrom(body, dev, now); const inventory = inventoryFrom(body, now); const telemetry = telemetryFrom(body, now);
+    const before = await db.get('SELECT last_ip, wan_ip_reported FROM devices WHERE id = $1', [deviceId]);
     await db.tx(async (t) => {
       if (!key.device_id) {
         const taken = await t.get('SELECT key_id FROM devices WHERE id = $1', [deviceId]);
@@ -294,8 +317,18 @@ function createStore(db, cipher, cfg, redactor) {
         [deviceId, key.id, str(dev.name, 120), str(dev.hostname, 255), str(dev.platform, 40), str(dev.arch, 40), str(dev.os, 120), str(app.name, 80), str(app.version, 40), str(app.edition, 40), ip,
           lastSystem ? enc(JSON.stringify({ ts: lastSystem.ts, ...lastSystem.payload })) : null, backlog ? JSON.stringify(backlog) : null, inventory ? enc(JSON.stringify(inventory)) : null, telemetry ? JSON.stringify(telemetry) : null]);
       await t.run('UPDATE api_keys SET last_used_at = now(), last_ip = $1 WHERE id = $2', [ip, key.id]);
+      // 0.6.7: WAN IP as seen by this server and as reported by the host, with a history row on every change
+      const wan = typeof dev.wanIp === 'string' && require('net').isIP(dev.wanIp.trim()) ? dev.wanIp.trim() : null;
+      const hist = async (source, cur, prev) => { if (!cur || cur === prev) return; await t.run('INSERT INTO device_ip_history (device_id, source, ip, prev_ip) VALUES ($1,$2,$3,$4)', [deviceId, source, cur, prev || null]);
+        await t.run('DELETE FROM device_ip_history WHERE device_id = $1 AND source = $2 AND id NOT IN (SELECT id FROM device_ip_history WHERE device_id = $1 AND source = $2 ORDER BY ts DESC, id DESC LIMIT 500)', [deviceId, source]); };
+      await hist('em', ip, before ? before.last_ip : null);
+      if (wan) { await hist('host', wan, before ? before.wan_ip_reported : null); await t.run('UPDATE devices SET wan_ip_reported = $1, wan_ip_source = $2 WHERE id = $3', [wan, str(dev.wanIpSource, 20), deviceId]); }
+      const modeNow = lastTo || devMode; if (modeNow || devCountry) await t.run('UPDATE devices SET data_mode = COALESCE($1, data_mode), data_country = COALESCE($2, data_country) WHERE id = $3', [modeNow, devCountry, deviceId]);
+      if (euReject === 'mark') await t.run('UPDATE devices SET moved_to_eu_at = now(), eu_rejected = eu_rejected + 1, eu_last_rejected_at = now() WHERE id = $1', [deviceId]);
+      if (euReject === 'clear') await t.run('UPDATE devices SET moved_to_eu_at = NULL WHERE id = $1', [deviceId]);
     });
     const res = await append(recs);
+    if (euReject === 'mark') throw Object.assign(httpErr(409, 'This host is in EU mode. Send to an EU Endpoint Manager.'), { extra: { code: 'host_moved_to_eu', stored: res.inserted, duplicates: res.duplicates, note: 'only the country-mode change was stored' } });
     accepted.hostInventory = inventory ? 1 : 0; accepted.telemetry = telemetry ? 1 : 0;
     return { ok: true, accepted, stored: res.inserted, duplicates: res.duplicates, rejected, ignored, chainHead: res.rows.length ? { seq: res.rows[res.rows.length - 1].seq } : undefined };
   }
@@ -501,14 +534,17 @@ function createStore(db, cipher, cfg, redactor) {
   }
   async function devices() {
     const rows = await db.all(`SELECT d.*, k.name AS key_name, k.revoked_at AS key_revoked_at,
-        (SELECT count(*) FROM records r WHERE r.device_id = d.id AND r.type = 'log' AND r.level IN ('error','fatal') AND r.ts > now() - interval '1 day') AS errors_24h
+        (SELECT count(*) FROM records r WHERE r.device_id = d.id AND r.type = 'log' AND r.level IN ('error','fatal') AND r.ts > now() - interval '1 day') AS errors_24h,
+        (SELECT count(*) FROM device_ip_history h WHERE h.device_id = d.id AND h.source = 'em' AND h.prev_ip IS NOT NULL) AS ip_changes
       FROM devices d LEFT JOIN api_keys k ON k.id = d.key_id ORDER BY d.last_seen DESC`);
-    return rows.map((d) => ({ ...d, errors_24h: Number(d.errors_24h), system: d.system ? safeJson(dec(d.system)) : null, inventory: d.inventory ? safeJson(dec(d.inventory)) : null }));
+    return rows.map((d) => ({ ...d, errors_24h: Number(d.errors_24h), ip_changes: Number(d.ip_changes || 0), system: d.system ? safeJson(dec(d.system)) : null, inventory: d.inventory ? safeJson(dec(d.inventory)) : null }));
   }
   async function device(id) {
     const d = (await devices()).find((x) => x.id === id); if (!d) throw httpErr(404, 'no such device');
     const metrics = await db.all(`SELECT name, count(*) AS n, max(ts) AS last_ts FROM records WHERE device_id = $1 AND type = 'metric' GROUP BY name ORDER BY name`, [id]);
-    return { ...d, metrics: metrics.map((m) => ({ ...m, n: Number(m.n) })) };
+    const ipHistory = await db.all('SELECT ts, source, ip, prev_ip FROM device_ip_history WHERE device_id = $1 ORDER BY ts DESC, id DESC LIMIT 100', [id]);
+    const modeChanges = (await db.all("SELECT seq, ts, actor, data FROM records WHERE device_id = $1 AND type = 'event' AND kind = 'system' AND name = 'country_mode_change' ORDER BY seq DESC LIMIT 50", [id])).map((r) => { const x = safeJson(dec(r.data)) || {}; return { seq: Number(r.seq), ts: r.ts, actor: r.actor, from: x.from || null, to: x.to || null, reason: x.reason || null }; });
+    return { ...d, metrics: metrics.map((m) => ({ ...m, n: Number(m.n) })), ipHistory, modeChanges };
   }
   async function metricSeries(deviceId, name, sinceHours = 24) {
     const rows = await db.all(`SELECT ts, value FROM records WHERE device_id = $1 AND type = 'metric' AND name = $2 AND ts > now() - ($3 || ' hours')::interval ORDER BY ts LIMIT 5000`, [deviceId, name, String(Number(sinceHours) || 24)]);

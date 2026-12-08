@@ -87,7 +87,7 @@ function createDesktopConfigs({ cfg, db, store, cipher }) {
   async function deploymentInfo() {
     let r = null; try { r = await db.get('SELECT country, country_name, mode, locked_at, server_id FROM deployment_lock WHERE id = 1'); } catch (_) {}
     if (!r) return { locked: false };
-    return { locked: true, country: r.country, countryName: r.country_name, mode: r.mode, modeLabel: (require('./regions').BY_ID[r.mode] || {}).label, lockedAt: new Date(r.locked_at).toISOString(), serverId: r.server_id };
+    return { locked: true, country: r.country, countryName: r.country_name, mode: r.mode, modeLabel: (require('./regions').BY_ID[r.mode] || {}).label, lockedAt: new Date(r.locked_at).toISOString(), serverId: r.server_id, region: r.mode, isEu: r.mode === 'eu' };
   }
   async function create({ label, passphrase, hours, days, telemetry, profileId, send: sendIn, requireSend } = {}, actor) {
     label = String(label || '').trim().slice(0, 120); if (!label) throw httpErr(400, 'enter who or which computer this config is for');
