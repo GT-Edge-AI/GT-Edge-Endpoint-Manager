@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GT Edge Endpoint Manager operator menu (0.6.7.1). The installer puts this file at /usr/local/bin/endpoint-manager.
+# GT Edge Endpoint Manager operator menu (0.6.7.1; 0.6.7.2). The installer puts this file at /usr/local/bin/endpoint-manager.
 # Type  endpoint-manager  in a terminal on the server (plain SSH is fine) for a guided menu:
 #   1) New install   2) Upgrade (pick a version)   3) Full installation wipe (not recoverable)
 #   4) Validate the installation and generate a new super admin password   5) Add a user   6) Quit
@@ -16,7 +16,7 @@
 # Needs root; it asks for sudo by itself. Passwords are only shown on the terminal, never written to a log.
 set -uo pipefail
 
-EM_STUB_VERSION="0.6.7.1"
+EM_STUB_VERSION="0.6.7.2"
 PRODUCT="GT Edge Endpoint Manager"
 REPO="${EM_REPO:-GT-Edge-AI/GT-Edge-Endpoint-Manager}"
 REPO_URL="${EM_REPO_URL:-https://github.com/$REPO.git}"
@@ -296,7 +296,7 @@ case "$cmd" in
   menu) menu ;;
   install|new-install) do_install "$VERSION" "${PASS[@]+"${PASS[@]}"}" ;;
   upgrade) do_upgrade "$VERSION" "$YES" ;;
-  wipe) [[ -n "$CONFIRM" || -t 0 ]] || die "Not wiped. Add --confirm \"NUCLEAR WIPE $(hostname -s 2>/dev/null || hostname)\""; do_wipe "$CONFIRM" ;;
+  wipe) [[ -n "$CONFIRM" || -t 0 ]] || die "Not wiped. Add --confirm \"NUCLEAR WIPE ${OBS_HOST_LABEL:-$(hostname -s 2>/dev/null || hostname)}\""; do_wipe "$CONFIRM" ;;
   validate) do_validate "$EMAIL" ;;
   check) do_check ;;
   add-user) [[ -n "$EMAIL" ]] || die "add-user needs --email and --role (or run endpoint-manager for the menu)"; do_add_user "$EMAIL" "${ROLE:-auditor}" "$NAME" ;;

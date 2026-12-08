@@ -4,6 +4,25 @@ Called GT Log Server up to 0.6.4. Repository: https://github.com/GT-Edge-AI/GT-E
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
 
+## 0.6.7.2
+
+### Scope
+
+Fixes found while testing 0.6.7.1 on a real Docker host.
+
+### Changes
+
+- **One-line install from a release URL installs that release.** The installer on its own (the `curl -fsSLO .../<tag>/install-gt-edge-endpoint-manager.sh` one-liner) downloaded the newest code on `main` whatever release URL it came from. It now downloads its own release (tag `v<version>`) and falls back to `main` with a warning only if that tag is missing. The `main` URL one-liner and the `endpoint-manager` menu (which always downloaded the chosen tag) are unchanged.
+- **`endpoint-manager wipe` hint.** The `--confirm` phrase it suggests now uses the same host name as the installer (`OBS_HOST_LABEL` when set).
+
+### Security and audit impact
+
+- None beyond the above. No server, API, database or Desktop protocol change.
+
+### Compatibility
+
+- Version `0.6.7.2`. Upgrade with `endpoint-manager` (Upgrade) or `--upgrade`. No migrations.
+
 ## 0.6.7.1
 
 ### Scope

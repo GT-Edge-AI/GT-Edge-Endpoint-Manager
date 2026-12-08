@@ -57,7 +57,7 @@ if [[ "${BASH_VERSINFO[0]}" -lt 4 ]]; then
   echo "This installer needs bash 4 or newer. On macOS: brew install bash, then run it again." >&2; exit 1
 fi
 
-INSTALLER_VERSION="0.6.7.1"
+INSTALLER_VERSION="0.6.7.2"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # absolute, taken before anything changes directory
 PRODUCT_NAME="GT Edge Endpoint Manager"
 INSTALL_DIR=""          # default /opt/gt-edge-em
@@ -319,8 +319,15 @@ place_files() {
       tar -C "$here" --exclude=node_modules --exclude=.git --exclude=secrets --exclude=certs --exclude=.env -cf - . | tar -C "$INSTALL_DIR" -xf -
     fi
   else
-    info "Downloading server files to $INSTALL_DIR"
-    git clone --depth 1 "$SOURCE_REPO" "$INSTALL_DIR/src.tmp" >/dev/null 2>&1 || die "Could not download $SOURCE_REPO"
+    # 0.6.7.2: the files of this installer's own release (tag v<version>), so the one-line install from a release URL
+    # installs that release; before, it always took the newest code on main. main only if the tag cannot be found.
+    info "Downloading server files for $INSTALLER_VERSION to $INSTALL_DIR"
+    rm -rf "$INSTALL_DIR/src.tmp"
+    if ! git -c advice.detachedHead=false clone -q --depth 1 --branch "v$INSTALLER_VERSION" "$SOURCE_REPO" "$INSTALL_DIR/src.tmp" >/dev/null 2>&1; then
+      rm -rf "$INSTALL_DIR/src.tmp"
+      warn "Release v$INSTALLER_VERSION was not found in $SOURCE_REPO; using the newest code on its main branch"
+      git clone -q --depth 1 "$SOURCE_REPO" "$INSTALL_DIR/src.tmp" >/dev/null 2>&1 || die "Could not download $SOURCE_REPO"
+    fi
     cp -a "$INSTALL_DIR/src.tmp/." "$INSTALL_DIR/" && rm -rf "$INSTALL_DIR/src.tmp"
   fi
   mkdir -p "$INSTALL_DIR/secrets" "$INSTALL_DIR/certs/db" "$INSTALL_DIR/certs/https"

@@ -210,4 +210,14 @@ test('0.6.7.1 over a terminal (a pseudo-terminal, as with SSH): prompts show, th
   x.cleanup();
 });
 
+test('0.6.7.2 one-line install from a release URL installs that release, not the newest code on main', async () => {
+  const r = makeRepo(); const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gtem-op-pin-'));
+  const lone = path.join(base, 'lone'); fs.mkdirSync(lone); fs.copyFileSync(path.join(ROOT, 'install-gt-edge-endpoint-manager.sh'), path.join(lone, 'install-gt-edge-endpoint-manager.sh'));
+  const run = (v, dir) => spawnSync('bash', ['-c', `source ./install-gt-edge-endpoint-manager.sh; OS=Linux; write_mac_host_id(){ :; }; INSTALLER_VERSION=${v}; SOURCE_REPO='${r.src}'; INSTALL_DIR='${dir}'; place_files; sed -n 's/^  "version": *"\\([^"]*\\)".*/\\1/p' '${dir}/package.json'`], { cwd: lone, encoding: 'utf8' });
+  let o = run('0.6.7.1', path.join(base, 'a')); assert.equal(o.status, 0, o.stderr + o.stdout); assert.match(o.stdout, /Downloading server files for 0\.6\.7\.1/); assert.match(o.stdout.trim().split('\n').pop(), /^0\.6\.7\.1$/);
+  o = run('0.6.8', path.join(base, 'b')); assert.match(o.stdout.trim().split('\n').pop(), /^0\.6\.8$/);
+  o = run('9.9.9', path.join(base, 'c')); assert.equal(o.status, 0, o.stderr + o.stdout); assert.match(o.stdout, /v9\.9\.9 was not found/); assert.match(o.stdout.trim().split('\n').pop(), /^0\.6\.9$/, 'falls back to main');
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 test.after(() => { if (REPO) fs.rmSync(REPO.base, { recursive: true, force: true }); });
