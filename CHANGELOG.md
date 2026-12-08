@@ -4,6 +4,26 @@ Called GT Log Server up to 0.6.4. Repository: https://github.com/GT-Edge-AI/GT-E
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
 
+## 0.6.6.1
+
+### Scope
+
+Patch for the Conversations and Records screens: compact rows (Tom, 12:45 AM), and a drag bar to see a whole prompt and response.
+
+### Changes
+
+- **Compact rows.** Prompt and response are cut to two lines with an ellipsis and get most of the table width. The time stays on one line, row padding is tighter, long user, device and thread ids are shortened with the full id in a tooltip, and a turn without a signed-in user shows "(device)" instead of repeating the device id. Records: the time is on one line, the device id is shortened, and messages are cut to two lines (click a row for the full record, as before).
+- **Drag bar.** Each conversation row has a bar along its bottom edge. Drag it down (mouse or touch) to grow the row until the whole prompt and response show; double-click it to switch between full and compact. Keyboard: Tab to the bar, Up and Down arrows by 40 px, Enter or Space toggles, Home compact, End full. The height is kept while the page is open, also across the 10 second auto-refresh.
+- The opened record still shows the full text. Table cells hold up to 20,000 characters per field.
+
+### Security and audit impact
+
+- None. No server, API or database change.
+
+### Compatibility
+
+- Version number `0.6.6.1`. Upgrade with the installer menu (Upgrade) or `--upgrade`.
+
 ## 0.6.6
 
 ### Scope

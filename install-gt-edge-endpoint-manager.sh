@@ -52,7 +52,7 @@ if [[ "${BASH_VERSINFO[0]}" -lt 4 ]]; then
   echo "This installer needs bash 4 or newer. On macOS: brew install bash, then run it again." >&2; exit 1
 fi
 
-INSTALLER_VERSION="0.6.6"
+INSTALLER_VERSION="0.6.6.1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # absolute, taken before anything changes directory
 PRODUCT_NAME="GT Edge Endpoint Manager"
 INSTALL_DIR=""          # default /opt/gt-edge-em
