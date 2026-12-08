@@ -63,6 +63,7 @@
     <button id="nav-toggle" class="btn nav-toggle" type="button" aria-expanded="false" aria-controls="tabs">Menu</button>
     <nav id="tabs" aria-label="Sections">
       <button data-tab="overview" class="active">Overview</button>
+      <button data-tab="metrics">Metrics</button>
       <button data-tab="conversations">Conversations</button>
       <button data-tab="models">Models</button>
       <button data-tab="devices">Devices</button>
@@ -89,6 +90,19 @@
         <code id="ingest-url" class="big"></code>
       </div>
       <div class="card"><h3>Protection</h3><div id="protection"></div></div>
+    </section>
+
+    <section id="tab-metrics" class="hidden">
+      <form id="met-filters" class="card filters">
+        <span class="seg" role="group" aria-label="Range"><button class="btn" type="button" data-range="hour">Last hour</button><button class="btn" type="button" data-range="day">Last day</button><button class="btn" type="button" data-range="week">Last week</button><button class="btn" type="button" data-range="custom">Custom</button></span>
+        <label class="met-custom hidden">From <input name="since" type="datetime-local"></label>
+        <label class="met-custom hidden">To <input name="until" type="datetime-local"></label>
+        <select name="actor" id="met-user" aria-label="User"><option value="">All users</option></select>
+        <select name="device" id="met-device" aria-label="Device"><option value="">All devices</option></select>
+        <button class="btn primary" type="submit">Apply</button>
+        <span class="autorefresh" id="met-auto"><span class="dot"></span><span class="label">Auto-refresh 10s</span><span class="state muted small"></span><button class="btn small" type="button" data-pause>Pause</button></span>
+      </form>
+      <div id="met-body"></div>
     </section>
 
     <section id="tab-conversations" class="hidden">

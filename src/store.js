@@ -7,7 +7,7 @@ const keys = require('./keys');
 const LEVELS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal'];
 const TYPES = ['log', 'event', 'metric', 'system', 'admin', 'conversation'];
 // Audit event kinds. api_call / network / usage are troubleshooting events (API calls and network activity, per-request usage).
-const EVENT_KINDS = ['system', 'access', 'model_change', 'kill_switch', 'api_call', 'network', 'usage'];
+const EVENT_KINDS = ['system', 'access', 'model_change', 'kill_switch', 'api_call', 'network', 'usage', 'web_resource_view'];
 const API_KINDS = ['api_call', 'network'];
 const KIND_ALIASES = { api: 'api_call', api_calls: 'api_call', http: 'api_call', request: 'api_call' };
 const ROLES_WITH_CONTENT = ['admin', 'auditor'];
@@ -67,6 +67,7 @@ function normalize(type, item, deviceId, now, ctx = {}) {
     let kind = str(item.kind, 60); if (!kind) throw new Error('event.kind is required');
     kind = KIND_ALIASES[kind] || kind;
     if (API_KINDS.includes(kind) && cfg.acceptApiCalls === false) return { ignored: 'api_calls' };
+    if (kind === 'web_resource_view') return webView(base, item, clientId);
     if (!EVENT_KINDS.includes(kind)) throw new Error(`unsupported event kind "${kind}" (use ${EVENT_KINDS.join(', ')})`);
     const action = str(item.action || item.name, 120) || (API_KINDS.includes(kind) ? str([item.method, item.category].filter(Boolean).join(' '), 120) || 'call' : null);
     if (!['system', 'usage'].includes(kind) && !action) throw new Error(`${kind} events need an action`);
@@ -100,6 +101,22 @@ function normalize(type, item, deviceId, now, ctx = {}) {
   throw new Error('unknown type ' + type);
 }
 
+// 0.6.7: a web page the Desktop opened (WEB_VIEW_EVENT.md). Metadata only: title, URL (secret-looking query values masked), site host, user. Never page content.
+const SECRET_PARAM = /^(token|access_token|id_token|refresh_token|key|api[-_]?key|apikey|password|passwd|pwd|secret|auth|authorization|session|sessionid|sid|sig|signature|code|jwt)$/i;
+function cleanUrl(u) {
+  let x; try { x = new URL(String(u)); } catch (_) { throw new Error('web_resource_view.url must be a full http or https URL'); }
+  if (!['http:', 'https:'].includes(x.protocol)) throw new Error('web_resource_view.url must be http or https');
+  x.username = ''; x.password = '';
+  for (const k of [...x.searchParams.keys()]) if (SECRET_PARAM.test(k)) x.searchParams.set(k, '[redacted]');
+  return x;
+}
+function webView(base, item, clientId) {
+  const u = cleanUrl(item.url); const host = (str(item.host, 255) || u.hostname).toLowerCase();
+  const url = u.toString().slice(0, 2000); const title = str(item.title, 300);
+  let referrer; if (item.referrer) { try { referrer = cleanUrl(item.referrer).toString().slice(0, 2000); } catch (_) { referrer = undefined; } }
+  const payload = { id: clientId, url, title: title || undefined, host, source: str(item.source, 40) || undefined, referrer, sessionId: str(item.sessionId, 64) || undefined, chatId: str(item.chatId, 64) || undefined, agentId: str(item.agentId, 64) || undefined, status: Number.isInteger(item.status) ? item.status : undefined, ok: item.ok === false ? false : undefined };
+  return { ...base, kind: 'web_resource_view', name: host, message: title || url, payload: JSON.parse(JSON.stringify(payload)) };
+}
 // One prompt + response turn, with the model and provider that produced it.
 function normalizeConversation(base, item, clientId, ctx) {
   const cfg = ctx.cfg || {}; const redactor = ctx.redactor || { enabled: false, apply: (t) => ({ text: t, counts: null }) };
@@ -413,6 +430,39 @@ function createStore(db, cipher, cfg, redactor) {
     return { conversationId: id, turns: rows.map((r) => view(r, role)) };
   }
   // Which models are in use, and what changed.
+  // 0.6.7: Metrics page. Counts only (never text), from local storage (the newest records; older archived ones are not counted yet).
+  // range: hour | day | week | custom (since, until). Buckets adjust so a chart has at most about 120 bars.
+  const BUCKETS = [60, 300, 900, 1800, 3600, 7200, 21600, 43200, 86400, 604800];
+  async function traffic(f = {}) {
+    const now = Date.now(); const span = { hour: 3600e3, day: 86400e3, week: 7 * 86400e3, month: 30 * 86400e3 };
+    let until = f.until ? new Date(f.until).getTime() : now; let since = f.since ? new Date(f.since).getTime() : until - (span[f.range] || span.day);
+    if (!Number.isFinite(since) || !Number.isFinite(until)) throw httpErr(400, 'since and until must be dates');
+    if (until <= since) throw httpErr(400, '"To" must be after "From"');
+    if (until - since > 366 * 86400e3) throw httpErr(400, 'pick a range of one year or less');
+    const sec = BUCKETS.find((b) => (until - since) / 1000 / b <= 120) || BUCKETS[BUCKETS.length - 1];
+    since = Math.floor(since / 1000 / sec) * sec * 1000;
+    const w = ['ts >= $1', 'ts < $2']; const p = [new Date(since).toISOString(), new Date(until).toISOString()];
+    if (f.actor) { p.push(String(f.actor)); w.push(`actor = $${p.length}`); }
+    if (f.device) { p.push(String(f.device)); w.push(`device_id = $${p.length}`); }
+    const W = w.join(' AND ');
+    const SERIES = `CASE WHEN type = 'conversation' THEN 'turns' WHEN type = 'event' AND kind = 'web_resource_view' THEN 'webViews' WHEN type = 'event' THEN 'events' WHEN type = 'log' THEN 'logs' END`;
+    const rows = await db.all(`SELECT floor(extract(epoch from ts) / ${sec})::bigint AS b, ${SERIES} AS s, count(*) AS n, count(DISTINCT actor) AS u FROM records WHERE ${W} AND type IN ('conversation','event','log') GROUP BY 1, 2`, p);
+    const n = Math.ceil((until - since) / 1000 / sec); const start = since / 1000 / sec;
+    const mk = () => new Array(n).fill(0); const series = { turns: mk(), webViews: mk(), events: mk(), logs: mk(), activeUsers: mk() };
+    for (const r of rows) { const i = Number(r.b) - start; if (i < 0 || i >= n || !series[r.s]) continue; series[r.s][i] += Number(r.n); if (r.s === 'turns') series.activeUsers[i] = Number(r.u); }
+    const top = async (col, extra = "type = 'conversation'") => (await db.all(`SELECT ${col} AS k, count(*) AS n FROM records WHERE ${W} AND ${extra} AND ${col} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 15`, p)).map((x) => ({ key: x.k, n: Number(x.n) }));
+    const totals = await db.get(`SELECT count(*) FILTER (WHERE type = 'conversation') AS turns, count(DISTINCT actor) FILTER (WHERE type = 'conversation') AS users, count(DISTINCT device_id) FILTER (WHERE type <> 'admin') AS devices,
+        count(DISTINCT conversation_id) FILTER (WHERE type = 'conversation') AS threads, count(*) FILTER (WHERE type = 'event' AND kind = 'web_resource_view') AS web_views FROM records WHERE ${W}`, p);
+    // filter choices: who and what was active in the range, regardless of the user/device filter
+    const choices = { users: (await db.all("SELECT DISTINCT actor AS k FROM records WHERE ts >= $1 AND ts < $2 AND actor IS NOT NULL AND type <> 'admin' ORDER BY 1 LIMIT 500", p.slice(0, 2))).map((x) => x.k),
+      devices: (await db.all('SELECT id, name, hostname FROM devices ORDER BY last_seen DESC LIMIT 500')).map((d) => ({ id: d.id, name: d.name || d.hostname || d.id })) };
+    let backlog = null;   // with one device chosen: its reported backlog over time (metric backlog_count, highest value per bucket)
+    if (f.device) { const b = await db.all(`SELECT floor(extract(epoch from ts) / ${sec})::bigint AS b, max(value) AS v FROM records WHERE ${W} AND type = 'metric' AND name = 'backlog_count' GROUP BY 1`, p); if (b.length) { backlog = new Array(n).fill(null); for (const r of b) { const i = Number(r.b) - start; if (i >= 0 && i < n) backlog[i] = Number(r.v); } } }
+    return { since: new Date(since).toISOString(), until: new Date(until).toISOString(), bucketSeconds: sec, buckets: n, series, backlog,
+      totals: { turns: Number(totals.turns), users: Number(totals.users), devices: Number(totals.devices), threads: Number(totals.threads), webViews: Number(totals.web_views) },
+      byUser: await top('actor'), byDevice: await top('device_id'), byModel: await top('model'), bySite: await top('name', "type = 'event' AND kind = 'web_resource_view'"), choices,
+      source: archiveOn() ? 'local storage only; older archived records are not counted here' : 'all stored records' };
+  }
   async function models() {
     // per (model, provider, actor, device) from both stores, merged here so distinct counts stay exact
     const parts = await db.all(`SELECT model, provider, actor, device_id, count(*) AS n, min(ts) AS first_used, max(ts) AS last_used FROM records WHERE type = 'conversation' GROUP BY model, provider, actor, device_id`);
@@ -584,7 +634,7 @@ function createStore(db, cipher, cfg, redactor) {
     return { ok: true, ...res, cutoff };
   }
 
-  return { cipher, setArchive, setForwardGuard, dec, retentionCutoff, conversations, conversation, models, canSeeContent, ingest, findKey, createKey, listKeys, revokeKey, renameKey, rotateKey, search, devices, device, metricSeries, overview, verify, exportRecords, getSettings, putSettings, purge, audit, append };
+  return { traffic, cipher, setArchive, setForwardGuard, dec, retentionCutoff, conversations, conversation, models, canSeeContent, ingest, findKey, createKey, listKeys, revokeKey, renameKey, rotateKey, search, devices, device, metricSeries, overview, verify, exportRecords, getSettings, putSettings, purge, audit, append };
 }
 
 function httpErr(status, message) { const e = new Error(message); e.status = status; return e; }

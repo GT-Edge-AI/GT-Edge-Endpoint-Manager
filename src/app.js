@@ -169,6 +169,7 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
   on('GET', '/api/records', async (req, res, p, q) => { const who = await need(req); const r = await store.search(q, who.role); await auditRead(who, 'records', q, r.records); return [200, r]; });
   on('GET', '/api/conversations', async (req, res, p, q) => { const who = await need(req); const r = await store.conversations(q, who.role); await auditRead(who, 'conversations', q, r.turns); return [200, r]; });
   on('GET', '/api/conversations/:id', async (req, res, p) => { const who = await need(req); const r = await store.conversation(decodeURIComponent(p.id), who.role); await auditRead(who, 'conversation', { conversationId: p.id }, r.turns); return [200, r]; });
+  on('GET', '/api/metrics/traffic', async (req, res, p, q) => { await need(req); return [200, await store.traffic(q)]; });   // 0.6.7: counts only, every signed-in role
   on('GET', '/api/models', async (req) => { await need(req); return [200, await store.models()]; });
   on('GET', '/api/audit', async (req, res, p, q) => { const who = await need(req); return [200, await store.search({ ...q, type: 'admin' }, who.role)]; });
   on('GET', '/api/verify', async (req) => { const who = await need(req); const r = await store.verify();

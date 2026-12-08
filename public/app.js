@@ -67,7 +67,7 @@ new MutationObserver(() => labelTables($('main'))).observe(document.querySelecto
 function show(tab) {
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('main > section').forEach((s) => s.classList.toggle('hidden', s.id !== 'tab-' + tab));
-  ({ overview, conversations: () => conversations(true), models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
+  ({ overview, metrics: () => metrics(true), conversations: () => conversations(true), models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
 }
 
 async function overview() {
@@ -153,6 +153,47 @@ async function convDetail(id) {
   $('#conv-auto').dispatchEvent(new Event('repaint'));
   el.scrollIntoView({ behavior: 'smooth' });
 }
+
+// ---- 0.6.7 Metrics: traffic over time and who, where and which model; counts only, from /api/metrics/traffic ----
+let metRange = 'day'; let metApplied = { range: 'day' };
+const fmtBucket = (iso, sec) => { const d = new Date(iso); return sec >= 86400 ? d.toLocaleDateString() : sec >= 3600 ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit' }) : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+const bucketLabel = (sec) => sec < 3600 ? `${sec / 60} min` : sec < 86400 ? `${sec / 3600} h` : sec < 604800 ? `${sec / 86400} day` : 'week';
+// a plain SVG bar chart (no library): one bar per bucket, hover shows time and value
+function barChart(values, r, { color = 'var(--accent-bg)', unit = '' } = {}) {
+  const W = 900; const H = 160; const n = values.length || 1; const max = Math.max(1, ...values.map((v) => v || 0)); const bw = W / n;
+  const t0 = new Date(r.since).getTime(); const step = r.bucketSeconds * 1000;
+  const bars = values.map((v, i) => v == null ? '' : `<rect x="${(i * bw + 0.5).toFixed(1)}" y="${(H - (v / max) * (H - 14)).toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="${((v / max) * (H - 14)).toFixed(1)}" fill="${color}"><title>${esc(fmtBucket(new Date(t0 + i * step).toISOString(), r.bucketSeconds))}: ${Number(v).toLocaleString()}${unit}</title></rect>`).join('');
+  const ticks = [0, Math.floor(n / 2), n - 1].map((i) => `<span>${esc(fmtBucket(new Date(t0 + i * step).toISOString(), r.bucketSeconds))}</span>`).join('');
+  return `<div class="chart"><div class="chart-max muted small">max ${max.toLocaleString()}${unit}</div><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img">${bars}<line x1="0" y1="${H - 0.5}" x2="${W}" y2="${H - 0.5}" stroke="var(--line)"/></svg><div class="chart-ticks muted small">${ticks}</div></div>`;
+}
+const breakdown = (title, list, label = (k) => k) => `<div class="card"><h3>${esc(title)}</h3>${list.length ? `<table class="breakdown"><tbody>${(() => { const max = Math.max(1, ...list.map((x) => x.n)); return list.map((x) => `<tr><td>${esc(label(x.key))}</td><td class="bar-cell"><span class="hbar" style="width:${Math.max(2, Math.round((x.n / max) * 100))}%"></span></td><td>${x.n.toLocaleString()}</td></tr>`).join(''); })()}</tbody></table>` : '<p class="muted">Nothing in this range.</p>'}</div>`;
+function metFilter() {
+  const f = Object.fromEntries(new FormData($('#met-filters')).entries()); const o = { range: metRange };
+  if (metRange === 'custom') { if (!f.since || !f.until) throw new Error('Choose From and To for a custom range'); o.since = new Date(f.since).toISOString(); o.until = new Date(f.until).toISOString(); }
+  if (f.actor) o.actor = f.actor; if (f.device) o.device = f.device; return o;
+}
+function paintRange() { $$('#met-filters [data-range]').forEach((b) => b.classList.toggle('primary', b.dataset.range === metRange)); $$('#met-filters .met-custom').forEach((x) => x.classList.toggle('hidden', metRange !== 'custom')); }
+$$('#met-filters [data-range]').forEach((b) => b.addEventListener('click', () => { metRange = b.dataset.range; paintRange(); if (metRange !== 'custom') metrics(true).catch((e) => alert(e.message)); }));
+$('#met-filters').addEventListener('submit', (e) => { e.preventDefault(); metrics(true).catch((err) => alert(err.message)); });
+async function metrics(apply = true) {
+  paintRange(); if (apply) metApplied = metFilter();
+  const r = await api('GET', '/api/metrics/traffic?' + new URLSearchParams(metApplied));
+  const keepSel = (sel, opts, cur) => { const el = $(sel); const v = cur || el.value; el.innerHTML = el.options[0].outerHTML + opts.map(([id, name]) => `<option value="${esc(id)}">${esc(name)}</option>`).join(''); el.value = v; };
+  keepSel('#met-user', r.choices.users.map((u) => [u, u]), metApplied.actor); keepSel('#met-device', r.choices.devices.map((d) => [d.id, d.name]), metApplied.device);
+  const devName = Object.fromEntries(r.choices.devices.map((d) => [d.id, d.name])); const t = r.totals;
+  const tiles = [['Prompts', t.turns], ['Active users', t.users], ['Threads', t.threads], ['Devices sending', t.devices], ['Web pages viewed', t.webViews]];
+  const y = window.scrollY;
+  $('#met-body').innerHTML = `<div class="tiles">${tiles.map(([l, n]) => `<div class="tile"><div class="n">${Number(n).toLocaleString()}</div><div class="l">${esc(l)}</div></div>`).join('')}</div>
+    <p class="muted small">${esc(new Date(r.since).toLocaleString())} to ${esc(new Date(r.until).toLocaleString())} · one bar = ${esc(bucketLabel(r.bucketSeconds))}${metApplied.actor ? ' · user ' + esc(metApplied.actor) : ''}${metApplied.device ? ' · device ' + esc(devName[metApplied.device] || metApplied.device) : ''} · ${esc(r.source)}</p>
+    <div class="card"><h3>Prompts over time</h3>${barChart(r.series.turns, r)}</div>
+    <div class="card"><h3>Active users over time</h3>${barChart(r.series.activeUsers, r, { color: 'var(--ok)' })}</div>
+    <div class="card"><h3>Web pages viewed over time</h3>${barChart(r.series.webViews, r, { color: 'var(--accent)' })}</div>
+    <div class="card"><h3>Events and logs over time</h3>${barChart(r.series.events.map((v, i) => v + r.series.logs[i]), r, { color: 'var(--muted)' })}</div>
+    ${r.backlog ? `<div class="card"><h3>Offline backlog of this device</h3>${barChart(r.backlog, r, { color: 'var(--warn)', unit: ' events' })}</div>` : ''}
+    <div class="grid2">${breakdown('Prompts by user', r.byUser)}${breakdown('Prompts by device', r.byDevice, (k) => devName[k] || k)}${breakdown('Prompts by model', r.byModel)}${breakdown('Web pages by site', r.bySite)}</div>`;
+  window.scrollTo(0, y);
+}
+autoRefresh({ root: '#met-auto', section: 'tab-metrics', form: '#met-filters', tick: () => metrics(false), isOpen: () => false });
 
 async function models() {
   const r = await api('GET', '/api/models');
