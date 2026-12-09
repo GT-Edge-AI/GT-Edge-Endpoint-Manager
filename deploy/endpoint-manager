@@ -16,7 +16,7 @@
 # Needs root; it asks for sudo by itself. Passwords are only shown on the terminal, never written to a log.
 set -uo pipefail
 
-EM_STUB_VERSION="0.6.7.2"
+EM_STUB_VERSION="0.6.7.3"
 PRODUCT="GT Edge Endpoint Manager"
 REPO="${EM_REPO:-GT-Edge-AI/GT-Edge-Endpoint-Manager}"
 REPO_URL="${EM_REPO_URL:-https://github.com/$REPO.git}"

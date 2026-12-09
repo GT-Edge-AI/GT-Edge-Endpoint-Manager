@@ -220,4 +220,16 @@ test('0.6.7.2 one-line install from a release URL installs that release, not the
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+test('0.6.7.3 copying server files over an older install leaves no stale code file (signed list stays exact)', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gtem-op-stale-')); const dest = path.join(base, 'opt');
+  for (const f of ['src/zz_old_release_only.js', 'migrations/999_old_release_only.sql', 'public/zz-old-release-only.png']) { fs.mkdirSync(path.join(dest, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(dest, f), 'left over from a newer release'); }
+  fs.mkdirSync(path.join(dest, 'secrets'), { recursive: true }); fs.writeFileSync(path.join(dest, 'secrets', 'pg_password'), 'keep'); fs.writeFileSync(path.join(dest, '.env'), 'KEEP=1\n');
+  const o = spawnSync('bash', ['-c', `source ./install-gt-edge-endpoint-manager.sh; OS=Linux; write_mac_host_id(){ :; }; INSTALL_DIR='${dest}'; place_files`], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(o.status, 0, o.stderr + o.stdout);
+  for (const f of ['src/zz_old_release_only.js', 'migrations/999_old_release_only.sql', 'public/zz-old-release-only.png']) assert.ok(!fs.existsSync(path.join(dest, f)), f + ' removed');
+  assert.ok(fs.existsSync(path.join(dest, 'src', 'server.js')), 'release files are in place');
+  assert.equal(fs.readFileSync(path.join(dest, 'secrets', 'pg_password'), 'utf8'), 'keep'); assert.equal(fs.readFileSync(path.join(dest, '.env'), 'utf8'), 'KEEP=1\n');
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 test.after(() => { if (REPO) fs.rmSync(REPO.base, { recursive: true, force: true }); });

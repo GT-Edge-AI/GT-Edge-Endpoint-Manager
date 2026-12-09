@@ -4,6 +4,25 @@ Called GT Log Server up to 0.6.4. Repository: https://github.com/GT-Edge-AI/GT-E
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
 
+## 0.6.7.3
+
+### Scope
+
+Found when an Endpoint Manager 0.6.5 installer was run over an existing 0.6.6 installation: the server stopped with "TAMPERING DETECTED: 0 changed, 0 missing, 12 added file(s)".
+
+### Changes
+
+- **Old code files no longer survive a reinstall.** Copying server files into an installation folder now empties the code folders (src, public, migrations, scripts, client, deploy, release) first, so exactly the files of the release remain. Before, files that the older release did not have (12 of them from 0.6.6) stayed in place and the signed file list correctly flagged them as added. `--upgrade` already did this; the plain install and migration paths and the one-line install now do too. Settings, secrets, certificates, Desktop configs and data are not touched.
+- **If you hit this on 0.6.5 or 0.6.6:** `git clone` the repository to a new folder and run `sudo ./install-gt-edge-endpoint-manager.sh --upgrade`.
+
+### Security and audit impact
+
+- None beyond the above. The integrity check itself is unchanged: it still refuses to run with any changed, missing or extra file.
+
+### Compatibility
+
+- Version `0.6.7.3`. Upgrade with `endpoint-manager` (Upgrade) or `--upgrade`. No migrations.
+
 ## 0.6.7.2
 
 ### Scope

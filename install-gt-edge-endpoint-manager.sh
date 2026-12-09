@@ -57,7 +57,7 @@ if [[ "${BASH_VERSINFO[0]}" -lt 4 ]]; then
   echo "This installer needs bash 4 or newer. On macOS: brew install bash, then run it again." >&2; exit 1
 fi
 
-INSTALLER_VERSION="0.6.7.2"
+INSTALLER_VERSION="0.6.7.3"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # absolute, taken before anything changes directory
 PRODUCT_NAME="GT Edge Endpoint Manager"
 INSTALL_DIR=""          # default /opt/gt-edge-em
@@ -309,6 +309,13 @@ check_mac_file_sharing() {
 }
 
 # ---------- files ----------
+# 0.6.7.3: the signed release list covers every code file, so a file left over from another version (an older installer run
+# over a newer install, or a folder from a failed install) makes the server stop with "TAMPERING DETECTED ... added file(s)".
+# Before any code is copied in, the code folders are emptied so exactly the files of this release remain. Settings (.env),
+# secrets, certificates, Desktop configs and data are not touched.
+clear_stale_code() {
+  local p; for p in src public migrations scripts client deploy release; do rm -rf "${INSTALL_DIR:?}/$p"; done
+}
 place_files() {
   local here="$SCRIPT_DIR"
   mkdir -p "$INSTALL_DIR"
@@ -316,6 +323,7 @@ place_files() {
   if [[ -f "$here/docker-compose.yml" && -f "$here/package.json" ]]; then
     if [[ "$here" != "$INSTALL_DIR" ]]; then
       info "Copying server files to $INSTALL_DIR"
+      clear_stale_code
       tar -C "$here" --exclude=node_modules --exclude=.git --exclude=secrets --exclude=certs --exclude=.env -cf - . | tar -C "$INSTALL_DIR" -xf -
     fi
   else
@@ -328,6 +336,7 @@ place_files() {
       warn "Release v$INSTALLER_VERSION was not found in $SOURCE_REPO; using the newest code on its main branch"
       git clone -q --depth 1 "$SOURCE_REPO" "$INSTALL_DIR/src.tmp" >/dev/null 2>&1 || die "Could not download $SOURCE_REPO"
     fi
+    clear_stale_code
     cp -a "$INSTALL_DIR/src.tmp/." "$INSTALL_DIR/" && rm -rf "$INSTALL_DIR/src.tmp"
   fi
   mkdir -p "$INSTALL_DIR/secrets" "$INSTALL_DIR/certs/db" "$INSTALL_DIR/certs/https"
