@@ -964,6 +964,15 @@ async function systemStatus() {
 // ---- Connect GT Edge Desktop (0.6.3): certificate fingerprint, encrypted signed config file, manual path ----
 const fpGroup = (hex) => (hex ? hex.toUpperCase().match(/.{2}/g).join(':') : '');
 function downloadText(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+// 0.6.7.4 license period helpers (calendar dates, YYYY-MM-DD, in this browser's time zone)
+function lpToday() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function lpAddDays(s, n) { return new Date(Date.parse(s + 'T00:00:00Z') + n * 86400e3).toISOString().slice(0, 10); }
+function lpRule(p, long) {
+  if (!p || !p.endDate) return '';
+  const last = lpAddDays(p.endDate, p.graceDays || 0);
+  if (!p.hardStop) return long ? 'No hard stop: the Desktop keeps working after the end date.' : 'keeps working';
+  return long ? `Hard stop: after ${last}${p.graceDays ? ' (end date + 30 day grace period)' : ''} the Desktop does a final log push and stops working, using its own clock when it is offline.` : `hard stop after ${last}${p.graceDays ? ' (30 day grace)' : ''}`;
+}
 async function renderDesktopConnect(el, { inWizard = false } = {}) {
   const d = await api('GET', '/api/desktop-configs');
   if (!profList.length) { try { profList = (await api('GET', '/api/profiles')).profiles.filter((p) => !p.archived_at); } catch (_) {} }
@@ -978,13 +987,25 @@ async function renderDesktopConnect(el, { inWizard = false } = {}) {
       <label class="field">Who or which computer is it for<input name="label" required placeholder="Tom's MacBook"></label>
       <label class="field">Passphrase (leave empty to generate a strong one)<input name="passphrase" type="password" autocomplete="new-password" minlength="12" placeholder="at least 12 characters"></label>
       <label class="field">Endpoint profile<select name="profileId">${profOpts('')}</select></label>
-      <label class="field">Valid for<select name="days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></label>
+      <label class="field">Start date<input name="startDate" type="date" required value="${esc(lpToday())}"></label>
+      <label class="field">End date<input name="endDate" type="date" required value="${esc(lpAddDays(lpToday(), 365))}"></label>
+      <div class="field" role="group" aria-label="End of the license period">End of the license period<span class="checks"><label class="check"><input type="checkbox" name="hardStop"> Enforce hard stop</label><label class="check"><input type="checkbox" name="grace"> Give a 30 day grace period</label></span>
+        <span class="muted small" data-lp-hint></span></div>
       <div class="field" role="group" aria-label="What to send">What to send<span class="checks"><label class="check"><input type="checkbox" name="conversations" checked> conversations</label><label class="check"><input type="checkbox" name="systemEvents" checked> system events</label><label class="check"><input type="checkbox" name="accessLogs" checked> access logs</label><label class="check"><input type="checkbox" name="modelChanges" checked> model changes</label></span></div>
       <div class="field" role="group" aria-label="Require sending"><span class="checks"><label class="check"><input type="checkbox" name="requireSend"> Require conversations be sent (locks the send settings in Desktop)</label></span></div>
     </form>
     <p><button class="btn primary" type="button" data-act="mkcfg">Create Desktop config</button> <span class="msg muted"></span></p>
     <div class="notice-box hidden" data-cfg-shown></div>
-    ${d.configs.length ? `<table><thead><tr><th>For</th><th>Created</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody>${d.configs.slice(0, 20).map((c) => `<tr><td>${esc(c.label)}</td><td>${esc(when(c.created_at))}</td><td>${esc(when(c.expires_at))}</td><td>${c.state === 'used' ? pill(true, 'connected', '') : `<span class="pill ${c.state === 'waiting' ? '' : 'bad'}">${esc(states[c.state])}</span>`}</td><td>${c.state === 'waiting' ? `<button class="btn small danger" data-revoke="${esc(c.id)}">Revoke</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${d.configs.length ? `<table><thead><tr><th>For</th><th>Created</th><th>Start date</th><th>End date</th><th>At the end</th><th>Status</th><th></th></tr></thead><tbody>${d.configs.slice(0, 20).map((c) => `<tr><td>${esc(c.label)}</td><td>${esc(when(c.created_at))}</td><td>${esc((c.period || {}).startDate || '')}</td><td>${esc((c.period || {}).endDate || '')}</td><td>${esc(lpRule(c.period))}</td><td>${c.state === 'used' ? pill(true, 'connected', '') : `<span class="pill ${c.state === 'waiting' ? '' : 'bad'}">${esc(states[c.state])}</span>`}</td><td>${c.state !== 'revoked' && c.state !== 'expired' ? `<button class="btn small" data-period="${esc(c.id)}">Change dates</button> ` : ''}${c.state === 'waiting' ? `<button class="btn small danger" data-revoke="${esc(c.id)}">Revoke</button>` : ''}</td></tr>`).join('')}</tbody></table>
+    <dialog class="lp-dialog" aria-labelledby="lp-dlg-title"><form method="dialog">
+      <h3 id="lp-dlg-title">License period for <span data-k="lpfor"></span></h3>
+      <label class="field">Start date<input name="startDate" type="date" required></label>
+      <label class="field">End date<input name="endDate" type="date" required></label>
+      <span class="checks"><label class="check"><input type="checkbox" name="hardStop"> Enforce hard stop</label><label class="check"><input type="checkbox" name="grace"> Give a 30 day grace period</label></span>
+      <p class="muted small">A connected Desktop gets the new dates on its next log push or profile sync.</p>
+      <p class="err" data-k="lperr"></p>
+      <div class="row-end"><button class="btn" value="cancel" type="submit">Cancel</button> <button class="btn primary" type="button" data-act="lpsave">Save</button></div>
+    </form></dialog>` : ''}
     <h4>Server certificate</h4>${cert}
     <details${inWizard ? '' : ''}><summary>Or connect by hand</summary>
       <p class="muted">In GT Edge Desktop, open Observability, Endpoint Manager and paste the address, an API key and (for this server's own certificate) the fingerprint above.</p>
@@ -997,18 +1018,33 @@ async function renderDesktopConnect(el, { inWizard = false } = {}) {
   el.querySelector('[data-act=mkcfg]').addEventListener('click', (e) => busy(e.target, async () => {
     if (!f.label.value.trim()) { say(el, 'Enter who or which computer the config is for.', true); return; }
     try {
-      const r = await api('POST', '/api/desktop-configs', { label: f.label.value, passphrase: f.passphrase.value || undefined, days: Number(f.days.value), profileId: f.profileId.value || undefined, requireSend: f.requireSend.checked, telemetry: { conversations: f.conversations.checked, systemEvents: f.systemEvents.checked, accessLogs: f.accessLogs.checked, modelChanges: f.modelChanges.checked } });
+      if (!f.endDate.value) { say(el, 'Choose the end date of the license period.', true); return; }
+      if (f.startDate.value && f.endDate.value < f.startDate.value) { say(el, 'The end date must be on or after the start date.', true); return; }
+      const r = await api('POST', '/api/desktop-configs', { label: f.label.value, passphrase: f.passphrase.value || undefined, startDate: f.startDate.value || undefined, endDate: f.endDate.value, hardStop: f.hardStop.checked, grace: f.grace.checked, profileId: f.profileId.value || undefined, requireSend: f.requireSend.checked, telemetry: { conversations: f.conversations.checked, systemEvents: f.systemEvents.checked, accessLogs: f.accessLogs.checked, modelChanges: f.modelChanges.checked } });
       downloadText(r.fileName, r.file);
       const box = el.querySelector('[data-cfg-shown]'); box.classList.remove('hidden');
       box.innerHTML = `<p><b>${esc(r.fileName)}</b> was downloaded. Send it to the person, then tell them the passphrase separately (by phone or in person, not in the same email).</p>
         ${r.passphrase ? `<p>Passphrase (shown once):</p><code class="big">${esc(r.passphrase)}</code> <button class="btn small" type="button" data-act="copypw">Copy passphrase</button>` : '<p>Passphrase: the one you typed.</p>'}
-        <p class="muted small">In Desktop: Observability, Endpoint Manager, Import config. It works once, until ${esc(when(r.expires))}. Signed by key ${esc(r.signerKeyId.slice(0, 16))}.</p>
+        <p class="muted small">In Desktop: Observability, Endpoint Manager, Import config. It works once, until the end date. License period ${esc(r.period.startDate)} to ${esc(r.period.endDate)}: ${esc(lpRule(r.period))}. Signed by key ${esc(r.signerKeyId.slice(0, 16))}.</p>
         <p><button class="btn small" type="button" data-act="again">Download again</button></p>`;
       const pw = box.querySelector('[data-act=copypw]'); if (pw) pw.addEventListener('click', () => navigator.clipboard.writeText(r.passphrase));
       box.querySelector('[data-act=again]').addEventListener('click', () => downloadText(r.fileName, r.file));
       f.passphrase.value = ''; say(el, 'Config created.');
     } catch (err) { say(el, err.message, true); }
   }));
+  // 0.6.7.4: license period hint and the Change dates dialog
+  const hint = () => { const h = el.querySelector('[data-lp-hint]'); if (h) h.textContent = f.endDate.value ? lpRule({ endDate: f.endDate.value, hardStop: f.hardStop.checked, graceDays: f.grace.checked ? 30 : 0 }, true) : ''; };
+  for (const n of ['endDate', 'hardStop', 'grace']) f[n].addEventListener('change', hint); hint();
+  const lpd = el.querySelector('.lp-dialog');
+  if (lpd) {
+    let cur = null; const lf = lpd.querySelector('form');
+    el.querySelectorAll('[data-period]').forEach((b) => b.addEventListener('click', () => { cur = d.configs.find((c) => c.id === b.dataset.period); const p = cur.period || {};
+      lpd.querySelector('[data-k=lpfor]').textContent = cur.label; lf.startDate.value = p.startDate || lpToday(); lf.endDate.value = p.endDate || lpToday(); lf.hardStop.checked = !!p.hardStop; lf.grace.checked = (p.graceDays || 0) > 0; lpd.querySelector('[data-k=lperr]').textContent = ''; lpd.showModal(); }));
+    lpd.querySelector('[data-act=lpsave]').addEventListener('click', (e) => busy(e.target, async () => {
+      try { await api('PUT', `/api/desktop-configs/${cur.id}/period`, { startDate: lf.startDate.value, endDate: lf.endDate.value, hardStop: lf.hardStop.checked, grace: lf.grace.checked }); lpd.close(); await renderDesktopConnect(el, { inWizard }); }
+      catch (err) { lpd.querySelector('[data-k=lperr]').textContent = err.message; }
+    }));
+  }
   el.querySelectorAll('[data-revoke]').forEach((b) => b.addEventListener('click', async () => { if (!confirm('Revoke this config? It can no longer be used.')) return; try { await api('POST', `/api/desktop-configs/${b.dataset.revoke}/revoke`); await renderDesktopConnect(el, { inWizard }); } catch (err) { alert(err.message); } }));
   el.querySelector('[data-form=key]').addEventListener('submit', async (e) => { e.preventDefault(); try { const k = await api('POST', '/api/keys', { name: e.target.name.value }); el.querySelector('[data-key]').innerHTML = `<p>API key (shown once):</p><code class="big">${esc(k.key)}</code>`; } catch (err) { el.querySelector('[data-key]').innerHTML = `<p class="bad">${esc(err.message)}</p>`; } });
 }

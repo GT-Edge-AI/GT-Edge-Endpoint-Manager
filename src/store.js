@@ -372,6 +372,7 @@ function createStore(db, cipher, cfg, redactor) {
     const fresh = await createKey({ name: k.name, deviceId: k.device_id, note: k.note }, actor, id);
     await db.run('UPDATE api_keys SET rotated_to = $1 WHERE id = $2', [fresh.id, id]);
     if (k.profile_id) await db.run('UPDATE api_keys SET profile_id = $1 WHERE id = $2', [k.profile_id, fresh.id]);   // 0.6.5: the profile stays with the device
+    await db.run('UPDATE api_keys SET license_period = (SELECT license_period FROM api_keys WHERE id = $2) WHERE id = $1', [fresh.id, id]).catch(() => {});   // 0.6.7.4: the license period stays with the device
     if (k.device_id) await db.run('UPDATE devices SET key_id = $1 WHERE id = $2', [fresh.id, k.device_id]);
     return fresh;
   }

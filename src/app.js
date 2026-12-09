@@ -130,6 +130,7 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
     // 0.6.5: every answer tells Desktop the server's integrity state (stop sending when "tampered") and its profile version
     r.serverIntegrity = integrity ? integrity.publicState() : 'unknown';
     if (profiles) { const p = await db.get('SELECT p.version FROM api_keys k JOIN endpoint_profiles p ON p.id = k.profile_id WHERE k.id = $1 AND p.archived_at IS NULL', [key.id]); r.profileVersion = p ? p.version : null; }
+    if (desktopConfigs) { const lp = await desktopConfigs.periodForKey(key.id); if (lp) r.licensePeriod = lp; }   // 0.6.7.4
     return [r.rejected.length && !r.stored && !r.duplicates ? 400 : 200, r]; });
   // 0.6.5: Desktop pulls its signed endpoint profile on every sync (If-None-Match: the version it has)
   on('GET', '/v1/profile', async (req) => {
@@ -139,15 +140,17 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
     if (!p) {
       const r = await profiles.forKey(key, { ifVersion: inm });
       if (r.notModified) return [304, '', { etag: '"' + r.version + '"' }];
-      return [200, { profile: r.profile, version: r.version || null, serverIntegrity: r.integrity }];
+      const lp = desktopConfigs ? await desktopConfigs.periodForKey(key.id) : null;   // 0.6.7.4: the signed license period on every sync
+      return [200, { profile: r.profile, version: r.version || null, serverIntegrity: r.integrity, ...(lp ? { licensePeriod: lp } : {}) }];
     }
     const r = await profiles.forKey(key, {}); const etag = `${r.version || 0}.${p.version}`;
     if (inm === etag) return [304, '', { etag: '"' + etag + '"' }];
-    return [200, { profile: r.profile, version: r.version || null, serverIntegrity: r.integrity, push: p.push, pushSignature: p.pushSignature, etag }, { etag: '"' + etag + '"', 'cache-control': 'no-store' }];
+    const lp = desktopConfigs ? await desktopConfigs.periodForKey(key.id) : null;
+    return [200, { profile: r.profile, version: r.version || null, serverIntegrity: r.integrity, push: p.push, pushSignature: p.pushSignature, etag, ...(lp ? { licensePeriod: lp } : {}) }, { etag: '"' + etag + '"', 'cache-control': 'no-store' }];
   });
   on('POST', '/v1/host-key', async (req) => { const key = await deviceKey(req); if (!configPush) throw httpErr(404, 'not found'); return [200, await configPush.registerHostKey(key, await readBody(req), clientIp(req))]; });
   on('POST', '/v1/push/ack', async (req) => { const key = await deviceKey(req); if (!configPush) throw httpErr(404, 'not found'); return [200, await configPush.ack(key, await readBody(req))]; });
-  on('GET', '/v1/ping', async (req) => { const key = await deviceKey(req); return [200, { ok: true, product: PRODUCT, productId: PRODUCT_ID, version: pkg.version, schema: 2, keyName: key.name, deviceId: key.device_id || null, serverTime: new Date().toISOString() }]; });
+  on('GET', '/v1/ping', async (req) => { const key = await deviceKey(req); return [200, { ok: true, product: PRODUCT, productId: PRODUCT_ID, version: pkg.version, schema: 2, keyName: key.name, deviceId: key.device_id || null, serverTime: new Date().toISOString(), ...(desktopConfigs ? { licensePeriod: (await desktopConfigs.periodForKey(key.id)) || undefined } : {}) }]; });
 
   // ---- auth ----
   on('GET', '/auth/config', async (req) => {
@@ -208,6 +211,7 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
   on('POST', '/api/keys/:id/revoke', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await store.revokeKey(p.id, who, (await readBody(req)).reason)]; });
   on('GET', '/api/desktop-configs', async (req) => { await need(req, 'admin'); const t = desktopConfigs.tlsInfo(); return [200, { configs: await desktopConfigs.list(), tls: t, signerKeyId: await desktopConfigs.signingKeyId(), publicUrl: cfg.publicUrl, ingestUrl: cfg.publicUrl + '/v1/ingest' }]; });
   on('POST', '/api/desktop-configs', async (req) => { const who = await need(req, 'admin'); return [201, await desktopConfigs.create(await readBody(req), who)]; });
+  on('PUT', '/api/desktop-configs/:id/period', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await desktopConfigs.setPeriod(p.id, await readBody(req), who)]; });
   on('POST', '/api/desktop-configs/:id/revoke', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await desktopConfigs.revoke(p.id, who)]; });
   on('POST', '/api/keys/:id/rotate', async (req, res, p) => { const who = await need(req, 'admin'); return [201, await store.rotateKey(p.id, who)]; });
   on('GET', '/api/backups', async (req) => { await need(req, 'content'); const st = await backups.status(); let objects = []; let listError = null; if (st.configured) { try { objects = await backups.list(); } catch (e) { listError = e.message; } } return [200, { ...st, objects, listError }]; });

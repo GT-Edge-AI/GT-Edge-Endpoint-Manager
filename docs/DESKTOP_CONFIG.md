@@ -10,7 +10,7 @@ The manual path stays: paste the address, an API key and the certificate fingerp
 
 Connect Desktop step / Settings > API keys > "Create Desktop config":
 label (who or which computer), passphrase (admin types one, min 12 chars, or presses "Generate" for a 24-char one),
-validity (default 7 days, 1 hour to 30 days), what to send (checkboxes, defaults below). The server returns a file
+license period (0.6.7.4: start date, end date, "Enforce hard stop", "Give a 30 day grace period"; see section 8), what to send (checkboxes, defaults below). The server returns a file
 `GT-Edge-EM-<label>.gtlogcfg` (download) and shows the passphrase once. The admin sends the file and tells the passphrase
 separately (out of band). CLI equivalent: `sudo ./install-gt-edge-endpoint-manager.sh --desktop-config` (or `sudo gt-edge-em desktop-config` in the app container).
 
@@ -155,3 +155,46 @@ Before passphrase: "Config for <label> from GT Edge Endpoint Manager at <host>:<
 After passphrase: server, certificate fingerprint (grouped), what will be sent, "Approve <host> for US Business", one button
 "Connect". On Connect: approve host (audited), pin tlsSha256, connect and compare live cert SHA-256 with tlsSha256
 (mismatch: refuse, show both), POST /v1/enroll, store key, turn sending on, Test connection, write an audit record on import.
+
+## 8. License period (0.6.7.4, Tom Dec 9 2026)
+
+The config's old "Valid for" (1, 7 or 30 days) became the license period of the Desktop app it sets up:
+
+| Field | Meaning |
+|---|---|
+| `startDate` | First day of the period (YYYY-MM-DD). Defaults to today. |
+| `endDate` | Last day of the period (YYYY-MM-DD). The Desktop is licensed through the whole end date, on its own clock. |
+| `hardStop` | "Enforce hard stop". When the period is over the Desktop does a final log push to the Endpoint Manager and then stops working, with a screen that says why. Off: nothing stops. |
+| `graceDays` | 0, or 30 with "Give a 30 day grace period": the hard stop comes 30 days after the end date. |
+| `lastDay` | `endDate + graceDays`, the last day the Desktop works. |
+
+The config file can be imported (once) until the end of the end date. The header carries `license` (informational); the
+payload carries `licensePeriod`, a signed envelope:
+
+```json
+{ "document": { "type": "gt-edge-desktop-license-period", "v": 1, "startDate": "2026-12-09", "endDate": "2027-06-30",
+    "hardStop": true, "graceDays": 30, "lastDay": "2027-07-30", "configId": "...", "keyId": null, "label": "...", "issuedAt": "..." },
+  "documentJson": "<the exact signed text>", "signature": "<Ed25519, base64url>", "alg": "Ed25519",
+  "signerKeyId": "<sha256 of the key>", "signerPublicKey": "<raw key, base64url>" }
+```
+
+The signature is made with the server's Desktop config signing key (the same key that signs the config file, header
+`signer.publicKey`). The Desktop verifies `signature` over the UTF-8 bytes of `documentJson` with the key it trusted when it
+imported the config, never with `signerPublicKey` from the envelope itself, and keeps the envelope with the newest `issuedAt`.
+
+Delivery: inside the config file, in the `/v1/enroll` answer (now bound to the new API key, `keyId`), in every `/v1/ingest`
+answer, in `/v1/profile` 200 answers and in `/v1/ping`. An admin changes the dates with "Change dates" in the console
+(`PUT /api/desktop-configs/:id/period`, admins only, audited as `desktop_config.period`); a connected Desktop gets the new
+period on its next log push or sync. A rotated API key keeps the period.
+
+Desktop rules (GT Edge Desktop 4.3.77+, shared core, every edition):
+- No Endpoint Manager config, or a config without `licensePeriod`: never limited.
+- `hardStop` false: never stopped; the app may show the end date.
+- `hardStop` true and the local date is after `lastDay`: one final log push (spool flushed, with a `license.hard_stop` event),
+  then the app stops working and shows the stop screen. The stop is applied whether or not the push succeeds.
+- Offline, or the Endpoint Manager cannot be reached: the Desktop enforces the last period it saw with the local computer clock.
+  It also keeps the latest time it has ever seen (local clock or server time), so setting the clock back does not undo a stop.
+- A newer signed period from the Endpoint Manager (for example a later end date) lifts the stop.
+
+Migration `026_desktop_license_period.sql`: existing configs get start = the day they were made, end = the day they expired,
+hard stop off and no grace period, so no Desktop already in the field is stopped by the upgrade.

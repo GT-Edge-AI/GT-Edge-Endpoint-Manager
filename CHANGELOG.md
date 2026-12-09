@@ -4,6 +4,27 @@ Called GT Log Server up to 0.6.4. Repository: https://github.com/GT-Edge-AI/GT-E
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
 
+## 0.6.7.4
+
+### Scope
+
+Tom, Dec 9 2026 9:54 AM: the Desktop config's "Valid for" becomes a license period with a start date and an end date, plus "Enforce hard stop" and "Give a 30 day grace period".
+
+### Changes
+
+- **Start date and end date instead of "Valid for".** Create Desktop config now asks for the start date (today by default) and the end date of the Desktop's license period. The config can be imported once until the end date.
+- **Enforce hard stop and Give a 30 day grace period.** With hard stop on, the Desktop does a final log push at the end of the period and then stops working. With the grace period, that happens 30 days after the end date. The Desktop uses its own clock when it is offline or cannot reach the Endpoint Manager (GT Edge Desktop 4.3.77 and later).
+- **Signed and kept up to date.** The period is signed with the server's Desktop config signing key and delivered in the config file, at enrollment, in every log push answer, on profile sync and on ping. "Change dates" in the console updates it for a connected Desktop on its next push. A rotated API key keeps it.
+- **Existing configs keep working.** Migration 026 turns each existing config into start = the day it was made and end = the day it expired, with hard stop off. Callers that still send `days` or `hours` get the same period.
+
+### Security and audit impact
+
+- New audited event `desktop_config.period`. `desktop_config.create` now records the period. Only admins can create configs or change dates. The Desktop verifies the period with the key it trusted at import, so a changed period is refused.
+
+### Compatibility
+
+- Version `0.6.7.4`. One migration (026, additive). Desktop apps older than 4.3.77 import the new configs as before and ignore the period. Format: docs/DESKTOP_CONFIG.md section 8.
+
 ## 0.6.7.3
 
 ### Scope

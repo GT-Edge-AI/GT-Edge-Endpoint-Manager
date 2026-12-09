@@ -8,6 +8,7 @@ const fs = require('fs');
 const { httpErr } = require('./store');
 const SEND = require('./sendlock');
 const ALLOW = require('./allowlist');
+const LP = require('./licenseperiod');
 
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const SPKI_ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
@@ -90,12 +91,13 @@ function createDesktopConfigs({ cfg, db, store, cipher }) {
     if (!r) return { locked: false };
     return { locked: true, country: r.country, countryName: r.country_name, mode: r.mode, modeLabel: (require('./regions').BY_ID[r.mode] || {}).label, lockedAt: new Date(r.locked_at).toISOString(), serverId: r.server_id, region: r.mode, isEu: r.mode === 'eu' };
   }
-  async function create({ label, passphrase, hours, days, telemetry, profileId, send: sendIn, requireSend, allow: allowIn } = {}, actor) {
+  async function create({ label, passphrase, hours, days, startDate, endDate, hardStop, grace, graceDays, telemetry, profileId, send: sendIn, requireSend, allow: allowIn } = {}, actor) {
     label = String(label || '').trim().slice(0, 120); if (!label) throw httpErr(400, 'enter who or which computer this config is for');
     let generated = false; if (!passphrase) { passphrase = genPassphrase(); generated = true; }
     passphrase = String(passphrase); if (passphrase.length < 12) throw httpErr(400, 'the passphrase must be at least 12 characters'); if (passphrase.length > 200) throw httpErr(400, 'the passphrase is too long');
-    let h = hours !== undefined ? Number(hours) : (days !== undefined ? Number(days) * 24 : 7 * 24);
-    if (!Number.isFinite(h) || h < 1 || h > 30 * 24) throw httpErr(400, 'validity must be between 1 hour and 30 days');
+    // 0.6.7.4 (Tom, Dec 9): "Valid for" became the license period of the Desktop: start date, end date, hard stop, 30 day grace.
+    // The config can be imported (once) until the end of the end date. Older callers that send days or hours still work.
+    const period = LP.normalize(endDate || days !== undefined || hours !== undefined ? { startDate, endDate, hardStop, grace, graceDays, days, hours } : { days: 7, hardStop, grace, graceDays });
     let prof = null;   // 0.6.5: an endpoint profile travels signed inside the config, and the enrolled key is assigned to it
     if (profileId) { prof = await db.get('SELECT id, name, version, profile, document, signature FROM endpoint_profiles WHERE id = $1 AND archived_at IS NULL', [profileId]); if (!prof) throw httpErr(404, 'no such endpoint profile'); }
     const tele0 = prof ? telemetryFrom({ enabled: prof.profile.telemetry.enabled, conversations: prof.profile.telemetry.conversations, systemEvents: prof.profile.telemetry.systemEvents, accessLogs: prof.profile.telemetry.accessLogs, modelChanges: prof.profile.telemetry.modelChanges, systemEventLevel: prof.profile.telemetry.level }) : telemetryFrom(telemetry);
@@ -107,31 +109,33 @@ function createDesktopConfigs({ cfg, db, store, cipher }) {
     const allow = prof ? ALLOW.normalize(prof.profile.allow) : ALLOW.normalize(allowIn, { isBlocked: require('./profiles').isBlocked });
     const u = new URL(cfg.publicUrl); const port = Number(u.port || 443); const host = u.hostname.replace(/^\[|\]$/g, '');
     const tls = tlsInfo(cfg); const s = await signingKey();
-    const created = new Date(); const expires = new Date(created.getTime() + h * 3600e3);
+    const created = new Date(); const expires = LP.importUntil(period);
     const token = 'gtenr_' + crypto.randomBytes(32).toString('base64url'); const id = crypto.randomUUID();
-    await db.run('INSERT INTO enrollment_tokens (id, token_hash, label, telemetry, created_by, expires_at, profile_id, send, allow) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8::jsonb,$9::jsonb)', [id, sha256(token), label, JSON.stringify(tele), actor.subject, expires.toISOString(), prof ? prof.id : null, JSON.stringify(send), JSON.stringify(allow)]);
+    await db.run('INSERT INTO enrollment_tokens (id, token_hash, label, telemetry, created_by, expires_at, profile_id, send, allow, start_date, end_date, hard_stop, grace_days, period_issued_at) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14)', [id, sha256(token), label, JSON.stringify(tele), actor.subject, expires.toISOString(), prof ? prof.id : null, JSON.stringify(send), JSON.stringify(allow), period.startDate, period.endDate, period.hardStop, period.graceDays, created.toISOString()]);
+    const licensePeriod = LP.sign(LP.document(period, { configId: id, label, issuedAt: created }), s);
     const salt = crypto.randomBytes(16); const iv = crypto.randomBytes(12);
     const header = { type: 'gt-log-desktop-config', created: created.toISOString(), expires: expires.toISOString(), host, port, label,
       kdf: { ...KDF, salt: b64u(salt) }, enc: { alg: 'A256GCM', iv: b64u(iv) }, signer: { alg: 'Ed25519', publicKey: b64u(s.raw), keyId: s.keyId }, tlsSha256: tls ? tls.sha256 : null };
     if (allow.enabled) header.allow = { enabled: true, locked: allow.locked };   // informational; the payload is authoritative
+    header.license = { startDate: period.startDate, endDate: period.endDate, hardStop: period.hardStop, graceDays: period.graceDays };   // informational, for the confirm screen
     if (send.locked) header.send = { required: send.required, locked: send.locked };   // informational, for the confirm screen; the payload is authoritative
     const aad = JSON.stringify(header);
     const payload = { type: 'gt-log-desktop-config', v: 1, signerKeyId: s.keyId,
       server: { url: cfg.publicUrl, ingestUrl: cfg.publicUrl + '/v1/ingest', host, port, tlsSha256: tls ? tls.sha256 : null, tlsSubject: tls ? tls.subject : null, tlsExpires: tls ? tls.expires : null },
       pin: { usBusinessApprovedHost: host, reason: 'GT Edge Endpoint Manager telemetry (config file)' },
-      enrollment: { url: cfg.publicUrl + '/v1/enroll', token, expires: expires.toISOString() }, telemetry: tele, send, allow, label, deployment: await deploymentInfo(), profile: prof ? require('./profiles').profileEnvelope(prof.document, prof.signature) : null, profileUrl: cfg.publicUrl + '/v1/profile' };
+      enrollment: { url: cfg.publicUrl + '/v1/enroll', token, expires: expires.toISOString() }, telemetry: tele, send, allow, label, deployment: await deploymentInfo(), profile: prof ? require('./profiles').profileEnvelope(prof.document, prof.signature) : null, profileUrl: cfg.publicUrl + '/v1/profile', licensePeriod };
     const key = await scryptKey(passphrase, salt);
     const c = crypto.createCipheriv('aes-256-gcm', key, iv); c.setAAD(Buffer.from(aad, 'utf8'));
     const ct = Buffer.concat([c.update(Buffer.from(JSON.stringify(payload), 'utf8')), c.final(), c.getAuthTag()]);
     const sig = crypto.sign(null, signedBytes(aad, ct), s.privateKey);
     const file = JSON.stringify({ gtlogcfg: 1, aad, ct: b64u(ct), sig: b64u(sig) });
-    await store.audit('desktop_config.create', actor, { id, label, expires: expires.toISOString(), telemetry: tele, send, allow, signerKeyId: s.keyId, tlsSha256: header.tlsSha256, profileId: prof ? prof.id : null, profileVersion: prof ? prof.version : null }, `Created a Desktop config for "${label}" (valid until ${expires.toISOString()})`);
+    await store.audit('desktop_config.create', actor, { id, label, expires: expires.toISOString(), period, telemetry: tele, send, allow, signerKeyId: s.keyId, tlsSha256: header.tlsSha256, profileId: prof ? prof.id : null, profileVersion: prof ? prof.version : null }, `Created a Desktop config for "${label}" (license ${period.startDate} to ${period.endDate}${period.hardStop ? ', hard stop' : ''}${period.graceDays ? ', 30 day grace period' : ''})`);
     const fileName = 'GT-Edge-EM-' + (label.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'desktop') + '.gtlogcfg';
-    return { id, label, expires: expires.toISOString(), fileName, file, passphrase: generated ? passphrase : null, passphraseGenerated: generated, signerKeyId: s.keyId, tlsSha256: header.tlsSha256 };
+    return { id, label, expires: expires.toISOString(), period, lastDay: LP.lastDay(period), fileName, file, passphrase: generated ? passphrase : null, passphraseGenerated: generated, signerKeyId: s.keyId, tlsSha256: header.tlsSha256 };
   }
   async function list() {
-    return (await db.all('SELECT id, label, telemetry, created_at, created_by, expires_at, used_at, used_ip, device_id, key_id, revoked_at, revoked_by FROM enrollment_tokens ORDER BY created_at DESC LIMIT 200'))
-      .map((r) => ({ ...r, state: r.revoked_at ? 'revoked' : r.used_at ? 'used' : new Date(r.expires_at) <= new Date() ? 'expired' : 'waiting' }));
+    return (await db.all('SELECT id, label, telemetry, created_at, created_by, expires_at, used_at, used_ip, device_id, key_id, revoked_at, revoked_by, start_date::text AS start_date, end_date::text AS end_date, hard_stop, grace_days, period_issued_at FROM enrollment_tokens ORDER BY created_at DESC LIMIT 200'))
+      .map((r) => ({ ...r, period: LP.fromRow(r), lastDay: r.start_date ? LP.lastDay(LP.fromRow(r)) : null, state: r.revoked_at ? 'revoked' : r.used_at ? 'used' : new Date(r.expires_at) <= new Date() ? 'expired' : 'waiting' }));
   }
   async function revoke(id, actor) {
     const r = await db.get('SELECT id, label, used_at, revoked_at FROM enrollment_tokens WHERE id = $1', [id]); if (!r) throw httpErr(404, 'no such Desktop config');
@@ -154,11 +158,32 @@ function createDesktopConfigs({ cfg, db, store, cipher }) {
     const actor = { subject: 'enrollment:' + row.id, method: 'enrollment', role: 'admin', ip };
     const k = await store.createKey({ name: row.label, deviceId: dev.id, note: `Enrolled from a Desktop config${dev.hostname ? ' on ' + String(dev.hostname).slice(0, 80) : ''}` }, actor);
     await db.run('UPDATE enrollment_tokens SET key_id = $2 WHERE id = $1', [row.id, k.id]);
+    const licensePeriod = await issuePeriod(row.id, k.id);
     if (row.profile_id) await db.run('UPDATE api_keys SET profile_id = $2 WHERE id = $1', [k.id, row.profile_id]);
     await store.audit('desktop_config.enroll', actor, { id: row.id, label: row.label, keyId: k.id, deviceId: dev.id || null, hostname: dev.hostname || null, app: dev.app || null }, `Desktop "${row.label}" enrolled with its config file and received API key ${k.prefix}…`);
     let profile = null; let allow = ALLOW.normalize(row.allow || undefined); if (row.profile_id) { const p = await db.get('SELECT document, signature, profile FROM endpoint_profiles WHERE id = $1 AND archived_at IS NULL', [row.profile_id]); if (p) { profile = require('./profiles').profileEnvelope(p.document, p.signature); allow = ALLOW.normalize(p.profile && p.profile.allow); } }
-    return { ok: true, apiKey: k.key, keyName: k.name, ingestUrl: cfg.publicUrl + '/v1/ingest', profileUrl: cfg.publicUrl + '/v1/profile', profile, send: SEND.normalize(row.send), allow, serverTime: new Date().toISOString() };
+    return { ok: true, apiKey: k.key, keyName: k.name, ingestUrl: cfg.publicUrl + '/v1/ingest', profileUrl: cfg.publicUrl + '/v1/profile', profile, send: SEND.normalize(row.send), allow, serverTime: new Date().toISOString(), licensePeriod };
   }
-  return { create, list, revoke, enroll, signingKey, signingKeyId, tlsInfo: () => tlsInfo(cfg) };
+  // 0.6.7.4: sign the config's license period for its enrolled API key and keep it on the key (re-delivered on every push and sync)
+  async function issuePeriod(configId, keyId) {
+    const r = await db.get('SELECT id, label, start_date::text AS start_date, end_date::text AS end_date, hard_stop, grace_days FROM enrollment_tokens WHERE id = $1', [configId]);
+    const p = LP.fromRow(r); if (!p || !keyId) return null;
+    const env = LP.sign(LP.document(p, { configId, keyId, label: r.label, issuedAt: new Date() }), await signingKey());
+    await db.run('UPDATE api_keys SET license_period = $2::jsonb WHERE id = $1', [keyId, JSON.stringify(env)]);
+    return env;
+  }
+  // Change the period of a config (waiting or already connected). A connected Desktop gets it on its next log push or sync.
+  async function setPeriod(id, b = {}, actor) {
+    const r = await db.get('SELECT id, label, used_at, revoked_at, key_id, start_date::text AS start_date FROM enrollment_tokens WHERE id = $1', [id]); if (!r) throw httpErr(404, 'no such Desktop config');
+    if (r.revoked_at) throw httpErr(409, 'this config was revoked');
+    const p = LP.normalize({ startDate: b.startDate || r.start_date, endDate: b.endDate, hardStop: b.hardStop, grace: b.grace, graceDays: b.graceDays }, { allowPast: true });
+    await db.run('UPDATE enrollment_tokens SET start_date = $2, end_date = $3, hard_stop = $4, grace_days = $5, period_issued_at = now()' + (r.used_at ? '' : ', expires_at = $6') + ' WHERE id = $1', r.used_at ? [id, p.startDate, p.endDate, p.hardStop, p.graceDays] : [id, p.startDate, p.endDate, p.hardStop, p.graceDays, LP.importUntil(p).toISOString()]);
+    let key = r.key_id; if (key) { const k = await db.get('SELECT id, rotated_to FROM api_keys WHERE id = $1', [key]); let guard = 0; let cur = k; while (cur && cur.rotated_to && guard++ < 50) cur = await db.get('SELECT id, rotated_to FROM api_keys WHERE id = $1', [cur.rotated_to]); key = cur ? cur.id : null; }
+    if (key) await issuePeriod(id, key);
+    await store.audit('desktop_config.period', actor, { id, label: r.label, period: p, keyId: key || null }, `Changed the license period for "${r.label}" to ${p.startDate} to ${p.endDate}${p.hardStop ? ', hard stop' : ''}${p.graceDays ? ', 30 day grace period' : ''}`);
+    return { ok: true, id, period: p, lastDay: LP.lastDay(p), delivered: key ? 'on the next log push or profile sync' : 'when the config is imported' };
+  }
+  async function periodForKey(keyId) { try { const r = await db.get('SELECT license_period FROM api_keys WHERE id = $1', [keyId]); return (r && r.license_period) || null; } catch (_) { return null; } }
+  return { create, list, revoke, enroll, setPeriod, periodForKey, issuePeriod, signingKey, signingKeyId, tlsInfo: () => tlsInfo(cfg) };
 }
 module.exports = { createDesktopConfigs, openConfig, tlsInfo, groupFp, DEFAULT_TELEMETRY };
