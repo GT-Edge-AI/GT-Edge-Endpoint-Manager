@@ -4,6 +4,29 @@ Called GT Log Server up to 0.6.4. Repository: https://github.com/GT-Edge-AI/GT-E
 
 Release notes are written for regulated environments. Each release states its scope, changes, security and audit impact, and known limitations. Pre-releases are internal and are not mirrored to the public repository.
 
+## 0.6.7.5
+
+### Scope
+
+Tom, Dec 9 2026 10:02 AM: Content Configuration files. Build a Desktop app per customer, export its Content Configuration, and the Endpoint Manager pushes it to every assigned Desktop so menus, sub menus, features, settings and branding update with no work for users. See docs/CONTENT_CONFIG.md.
+
+### Changes
+
+- **Content tab** in the console: upload a Content Configuration file, upload new versions, assign it to all, a Group, a user or one Desktop (with exclusions), download any version, archive. Every Desktop is listed with the version it should have, the version it applied, its status, whether it is connected for instant updates, last seen and app version.
+- **Instant push.** Managed Desktops hold one outbound connection (`GET /v1/content/stream`, server-sent events). Uploads, assignments and archives are announced to every connected Desktop straight away. Desktops that were offline pick up the current file at `GET /v1/content` when they connect. The server still never connects to a computer.
+- **Signed, versioned, checked files** (`gtedge-content/1`). The server checks every field at upload (menus two levels deep, https links only, no secrets, safe SVG logos, 2 MB total), assigns the id and version and signs the file with the config signing key. Desktops apply only files signed by their own Endpoint Manager.
+- **Per Desktop status** from `POST /v1/content/ack`: applied, failed, rolled back (kept last good), too old, cleared.
+- **Branding fields** in the same file (product, short and assistant names, organization, company, copyright, support contact, colors, logo and dark logo), so Endpoint Manager branding for GT Edge Desktop, ASUS AI Desktop and the Chantilly app comes from one place.
+
+### Security and audit impact
+
+- Every upload, assignment, rename, archive, download and repush is in the admin audit log (`content.*`). A Desktop that could not apply a file is logged as `content.apply_failed` with its reason.
+- Files never carry secrets: names and values that look like keys, tokens or passwords are refused.
+- A content file can hide or show parts of the app; it never lifts a limit set by the endpoint profile.
+
+### Compatibility
+
+- Version `0.6.7.5`. Migration `027_content_config.sql` (new tables only). The Desktop side ships in the next GT Edge Desktop release (Content Configuration); older Desktops ignore it and keep their built in content.
 ## 0.6.7.4
 
 ### Scope

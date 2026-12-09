@@ -1,6 +1,6 @@
 {
   "name": "gt-edge-endpoint-manager",
-  "version": "0.6.7.4",
+  "version": "0.6.7.5",
   "description": "GT Edge Endpoint Manager: tamper-evident audit trail and central configuration (endpoint profiles) for GT Edge Desktop endpoints.",
   "main": "src/server.js",
   "repository": { "type": "git", "url": "https://github.com/GT-Edge-AI/GT-Edge-Endpoint-Manager.git" },

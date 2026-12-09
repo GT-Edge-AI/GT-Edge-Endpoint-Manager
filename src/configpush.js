@@ -278,6 +278,6 @@ function createConfigPush({ db, store, cipher, signingKey }) {
     return db.all(`SELECT k.id AS api_key_id, k.name, k.device_id, h.host_key_id, h.fingerprint, h.registered_at, s.version, s.pushed_at, s.applied_version, s.acked_at, s.errors, s.keys_held, s.skipped, s.pending_revoked
       FROM api_keys k LEFT JOIN host_keys h ON h.key_id = k.id LEFT JOIN push_state s ON s.key_id = k.id WHERE k.revoked_at IS NULL AND (h.key_id IS NOT NULL OR s.key_id IS NOT NULL) ORDER BY k.name`);
   }
-  return { list, getTemplate, saveEndpoint, deleteEndpoint, saveTemplate, deleteTemplate, createKey, rotateKey, updateKey, revokeKey, purgeOldVersions, saveGroup, setAssignments, forKey, registerHostKey, ack, status, build };
+  return { list, getTemplate, saveEndpoint, deleteEndpoint, saveTemplate, deleteTemplate, createKey, rotateKey, updateKey, revokeKey, purgeOldVersions, saveGroup, setAssignments, forKey, registerHostKey, ack, status, build, targetsFor };
 }
 module.exports = { createConfigPush, wrapKey, unwrapKey, WRAP_ALG, LIM };

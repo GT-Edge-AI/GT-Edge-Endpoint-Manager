@@ -67,7 +67,7 @@ new MutationObserver(() => labelTables($('main'))).observe(document.querySelecto
 function show(tab) {
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('main > section').forEach((s) => s.classList.toggle('hidden', s.id !== 'tab-' + tab));
-  ({ overview, metrics: () => metrics(true), web: () => webActivity(webFilter), conversations: () => conversations(true), models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), siem: () => renderForwarding($('#siem')), push: () => renderPush($('#push')), ask: () => renderAsk(), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
+  ({ overview, metrics: () => metrics(true), web: () => webActivity(webFilter), conversations: () => conversations(true), models, backups, devices, records: () => records(lastFilter), audit, keys, endpoints, integrity: () => codeIntegrity(), siem: () => renderForwarding($('#siem')), push: () => renderPush($('#push')), content: () => renderContent($('#content')), ask: () => renderAsk(), settings: () => settingsTab() })[tab]().catch((err) => alert(err.message));
 }
 
 async function overview() {
@@ -796,6 +796,40 @@ function fwdState(d) {
   if (!d.enabled) return '<span class="pill">Off</span>';
   if (d.status.failingSince) return '<span class="pill bad">Failing</span>';
   return '<span class="pill ok">On</span>';
+}
+// ---- 0.6.7.5: Content Configuration (Tom, Dec 9 2026): menus, sub menus, features, settings and branding pushed to every assigned Desktop ----
+const CC_STATE = { applied: ['ok', 'Applied'], delivered: ['', 'Sent, waiting for the Desktop'], waiting: ['', 'Waiting for check-in'], failed: ['bad', 'Failed (kept last good)'], rolled_back: ['bad', 'Rolled back (kept last good)'], too_old: ['bad', 'Desktop too old'], built_in: ['', 'Built in content'] };
+async function renderContent(el) {
+  const [v, st] = await Promise.all([api('GET', '/api/content'), api('GET', '/api/content/status')]); const admin = me.role === 'admin';
+  const tgt = (id) => v.assignments.filter((a) => a.config_id === id).map((a) => (a.exclude ? 'not ' : '') + a.target).join(', ') || '<span class="muted">not assigned</span>';
+  const name = (id) => { const c = v.configs.find((x) => x.id === id); return c ? c.name : id || ''; };
+  el.innerHTML = `<h3>Content</h3>
+    <p class="muted">Build a GT Edge Desktop app for a customer, then in that app use Settings, Content Configuration, Export. Upload the file here and assign it. Every assigned Desktop that is online gets it straight away over its own connection to this server and updates its menus, features and branding without a restart; Desktops that are offline get it when they next connect. Each file is signed by this server, and a Desktop keeps its last good content if a new one cannot be applied. Desktops with nothing assigned keep their built in content.</p>
+    <p><span class="pill ${st.connected ? 'ok' : ''}">${esc(st.connected)} Desktop${st.connected === 1 ? '' : 's'} connected for instant updates</span> ${admin ? '<button class="btn small" id="cc-repush" type="button">Ask Desktops to check now</button>' : ''}</p>
+    <h4>Content configurations</h4>
+    <table><thead><tr><th>Customer</th><th>Name</th><th>Version</th><th>Sent to</th><th></th></tr></thead><tbody>${v.configs.map((c) => `<tr><td>${esc(c.customer)}</td><td>${esc(c.name)} <span class="muted small"><code>${esc(c.id)}</code></span></td><td>v${esc(c.version)} <span class="muted small">(${esc(c.versions)} version${c.versions === 1 ? '' : 's'})</span></td><td>${tgt(c.id)}</td>
+      <td>${admin ? `<button class="btn small" data-cc-asg="${esc(c.id)}" type="button">Assign</button> <button class="btn small" data-cc-up="${esc(c.id)}" type="button">Upload new version</button> <a class="btn small" href="/api/content/${esc(c.id)}/download">Download</a> <button class="btn small danger" data-cc-arch="${esc(c.id)}" type="button">Archive</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No content configurations yet.</td></tr>'}</tbody></table>
+    ${admin ? `<form id="cc-new" class="filters"><input type="file" name="file" accept=".json,application/json" required><input name="customer" placeholder="Customer (optional, the file's own is used otherwise)"><input name="notes" placeholder="Notes for this version (optional)"><button class="btn primary" type="submit">Upload Content Configuration</button></form><input type="file" id="cc-up-file" accept=".json,application/json" class="hidden">` : ''}
+    <h4>Desktops</h4>
+    <table><thead><tr><th>Desktop</th><th>Should have</th><th>Applied</th><th>Status</th><th>Live</th><th>Last seen</th><th>App version</th></tr></thead><tbody>${st.endpoints.map((r) => { const [cls, label] = CC_STATE[r.state] || ['', r.state];
+      return `<tr><td>${esc(r.name)} <span class="muted small">${esc(r.device_id || '')}</span></td><td>${r.config_id ? `${esc(name(r.config_id))} v${esc(r.version)}` : '<span class="muted">built in</span>'}</td><td>${r.applied_config_id ? `${esc(name(r.applied_config_id))} v${esc(r.applied_version)}` : '<span class="muted">built in</span>'}</td>
+        <td><span class="pill ${cls}">${esc(label)}</span>${r.error ? `<div class="muted small">${esc(r.error)}</div>` : ''}</td><td>${r.connected ? '<span class="pill ok">connected</span>' : '<span class="muted">offline</span>'}</td><td>${esc(when(r.last_seen) || '')}</td><td>${esc(r.desktop_version || '')}</td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">No managed Desktops yet.</td></tr>'}</tbody></table>`;
+  if (!admin) return;
+  const again = () => renderContent(el).catch((e) => alert(e.message));
+  const readFile = (f) => new Promise((res, rej) => { if (!f) return rej(new Error('pick a file first')); if (f.size > 2 * 1024 * 1024) return rej(new Error('the file can be at most 2 MB')); const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error('could not read the file')); r.readAsText(f); });
+  $('#cc-new').addEventListener('submit', async (e) => { e.preventDefault(); const f = e.target; try { const file = await readFile(f.file.files[0]); const r = await api('POST', '/api/content', { file, customer: f.customer.value, notes: f.notes.value }); alert(`Uploaded ${r.summary.name} version ${r.version}. Assign it to send it to Desktops.`); again(); } catch (err) { alert(err.message); } });
+  $('#cc-repush').addEventListener('click', async () => { try { const r = await api('POST', '/api/content/repush', {}); alert(`${r.notified} connected Desktop${r.notified === 1 ? ' was' : 's were'} asked to check now.`); again(); } catch (err) { alert(err.message); } });
+  let upId = null; const upFile = $('#cc-up-file');
+  upFile.addEventListener('change', async () => { try { const file = await readFile(upFile.files[0]); const r = await api('POST', `/api/content/${upId}/versions`, { file, notes: prompt('Notes for this version (optional)') || '' }); alert(`Version ${r.version} uploaded and sent to ${r.notified} connected Desktop${r.notified === 1 ? '' : 's'}.`); upFile.value = ''; again(); } catch (err) { alert(err.message); } });
+  el.querySelectorAll('[data-cc-up]').forEach((b) => b.addEventListener('click', () => { upId = b.dataset.ccUp; upFile.click(); }));
+  el.querySelectorAll('[data-cc-arch]').forEach((b) => b.addEventListener('click', async () => { if (!confirm('Archive this content configuration? Its Desktops go back to their built in content (or another assigned configuration).')) return; try { await api('DELETE', '/api/content/' + b.dataset.ccArch); again(); } catch (err) { alert(err.message); } }));
+  el.querySelectorAll('[data-cc-asg]').forEach((b) => b.addEventListener('click', async () => {
+    const id = b.dataset.ccAsg; const cur = v.assignments.filter((a) => a.config_id === id);
+    const t = prompt('Send to (comma separated): all, group:<id>, user:<email>, host:<device id>', cur.filter((a) => !a.exclude).map((a) => a.target).join(', ') || 'all'); if (t === null) return;
+    const x = prompt('Leave out these Desktops (comma separated host:<device id>, optional)', cur.filter((a) => a.exclude).map((a) => a.target).join(', ')); if (x === null) return;
+    const split = (s) => s.split(',').map((y) => y.trim()).filter(Boolean);
+    try { const r = await api('PUT', `/api/content/${id}/assignments`, { targets: split(t), exclude: split(x) }); alert(`Saved. ${r.notified} connected Desktop${r.notified === 1 ? ' was' : 's were'} told straight away.`); again(); } catch (err) { alert(err.message); }
+  }));
 }
 async function renderForwarding(el) {
   const v = await api('GET', '/api/forwarding'); const admin = me.role === 'admin';

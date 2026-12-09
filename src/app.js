@@ -13,7 +13,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 const isPrivate = (a) => isLoopback(a) || /^(::ffff:)?(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a) || /^f[cd]/i.test(a);
 
-function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, deployment = null, profiles = null, integrity = null, pgConnector = null, configPush = null, logChat = null, log = () => {} }) {
+function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, users = null, runtime = null, cipher = null, forwarding = null, desktopConfigs = null, deployment = null, profiles = null, integrity = null, pgConnector = null, configPush = null, logChat = null, contentConfigs = null, log = () => {} }) {
   const started = Date.now();
   const buckets = new Map();   // per-key rate limit: { count, windowStart }
 
@@ -149,6 +149,17 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
     return [200, { profile: r.profile, version: r.version || null, serverIntegrity: r.integrity, push: p.push, pushSignature: p.pushSignature, etag, ...(lp ? { licensePeriod: lp } : {}) }, { etag: '"' + etag + '"', 'cache-control': 'no-store' }];
   });
   on('POST', '/v1/host-key', async (req) => { const key = await deviceKey(req); if (!configPush) throw httpErr(404, 'not found'); return [200, await configPush.registerHostKey(key, await readBody(req), clientIp(req))]; });
+  // 0.6.7.5: Content Configuration (docs/CONTENT_CONFIG.md). The Desktop holds GET /v1/content/stream open (server-sent events, its own
+  // outbound connection) and is told the moment its content changes; GET /v1/content is the check-in fallback; POST /v1/content/ack reports.
+  on('GET', '/v1/content/stream', async (req, res) => { const key = await deviceKey(req); if (!contentConfigs) throw httpErr(404, 'not found'); await contentConfigs.openStream(key, req, res); return null; });
+  on('GET', '/v1/content', async (req) => {
+    const key = await deviceKey(req); if (!contentConfigs) throw httpErr(404, 'not found');
+    const inm = String(req.headers['if-none-match'] || '').replace(/"/g, '') || null;
+    const r = await contentConfigs.forKey(key, { ifNoneMatch: inm, desktopVersion: String(req.headers['x-desktop-version'] || '') || null });
+    if (r.notModified) return [304, '', { etag: '"' + r.etag + '"' }];
+    return [200, r, { etag: '"' + r.etag + '"', 'cache-control': 'no-store' }];
+  });
+  on('POST', '/v1/content/ack', async (req) => { const key = await deviceKey(req); if (!contentConfigs) throw httpErr(404, 'not found'); return [200, await contentConfigs.ack(key, await readBody(req))]; });
   on('POST', '/v1/push/ack', async (req) => { const key = await deviceKey(req); if (!configPush) throw httpErr(404, 'not found'); return [200, await configPush.ack(key, await readBody(req))]; });
   on('GET', '/v1/ping', async (req) => { const key = await deviceKey(req); return [200, { ok: true, product: PRODUCT, productId: PRODUCT_ID, version: pkg.version, schema: 2, keyName: key.name, deviceId: key.device_id || null, serverTime: new Date().toISOString(), ...(desktopConfigs ? { licensePeriod: (await desktopConfigs.periodForKey(key.id)) || undefined } : {}) }]; });
 
@@ -235,6 +246,20 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
   on('PUT', '/api/sso', async (req) => { const who = await need(req, 'admin'); return [200, await runtime.putSso(await readBody(req), who)]; });
   on('POST', '/api/sso/test', async (req) => { const who = await need(req, 'admin'); return [200, await runtime.testSso(await readBody(req), who)]; });
   // ---- 0.6.7 config push: endpoints, agent templates, provider keys (values never returned), groups, assignments, host status ----
+  // 0.6.7.5: Content Configuration (console)
+  const cc = () => { if (!contentConfigs) throw httpErr(404, 'not found'); return contentConfigs; };
+  on('GET', '/api/content', async (req) => { await need(req); return [200, { ...(await cc().list()), connected: cc().connectedCount() }]; });
+  on('GET', '/api/content/status', async (req) => { await need(req); return [200, { endpoints: await cc().status(), connected: cc().connectedCount() }]; });
+  on('POST', '/api/content/repush', async (req) => { const who = await need(req, 'admin'); return [200, await cc().repush(who)]; });
+  on('POST', '/api/content', async (req) => { const who = await need(req, 'admin'); return [201, await cc().importFile(await readBody(req), who)]; });
+  on('GET', '/api/content/:id', async (req, res, p) => { await need(req); return [200, await cc().get(p.id)]; });
+  on('GET', '/api/content/:id/download', async (req, res, p, q) => { const who = await need(req, 'admin'); const d = await cc().download(p.id, q.version);
+    await store.audit('content.download', who, { id: p.id, version: d.version }, `Downloaded content configuration ${p.id} version ${d.version}`);
+    return [200, JSON.stringify(d, null, 2), { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${String(d.name || 'content').replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 60)}-v${d.version}.gtedge-content.json"` }]; });
+  on('POST', '/api/content/:id/versions', async (req, res, p) => { const who = await need(req, 'admin'); return [201, await cc().importFile({ ...(await readBody(req)), configId: p.id }, who)]; });
+  on('PUT', '/api/content/:id', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await cc().rename(p.id, await readBody(req), who)]; });
+  on('DELETE', '/api/content/:id', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await cc().archive(p.id, who)]; });
+  on('PUT', '/api/content/:id/assignments', async (req, res, p) => { const who = await need(req, 'admin'); return [200, await cc().setAssignments(p.id, await readBody(req), who)]; });
   on('GET', '/api/push', async (req) => { await need(req); return [200, { ...(await configPush.list()), hosts: await configPush.status() }]; });
   on('GET', '/api/push/templates/:id', async (req, res, p) => { await need(req); return [200, await configPush.getTemplate(p.id)]; });
   on('POST', '/api/inference-endpoints', async (req) => { const who = await need(req, 'admin'); return [201, await configPush.saveEndpoint(null, await readBody(req), who)]; });
@@ -300,7 +325,9 @@ function createApp({ cfg, db, store, auth, backups, lake = null, vault = null, u
       for (const r of routes) {
         if (r.method !== req.method) continue;
         const m = url.pathname.match(r.re); if (!m) continue;
-        const [status, body, headers] = await r.handler(req, res, m.groups || {}, Object.fromEntries(url.searchParams));
+        const out = await r.handler(req, res, m.groups || {}, Object.fromEntries(url.searchParams));
+        if (out === null) { log('debug', `${req.method} ${url.pathname} stream`); return; }   // the handler answers itself (content stream)
+        const [status, body, headers] = out;
         send(res, status, body, headers);
         log('debug', `${req.method} ${url.pathname} ${status} ${Date.now() - t0}ms`);
         return;

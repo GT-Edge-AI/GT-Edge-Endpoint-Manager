@@ -23,6 +23,7 @@ const { createDesktopConfigs } = require('./desktopconfig');
 const { createDeployment } = require('./deployment');
 const { createIntegrity } = require('./codeintegrity');
 const { createProfiles } = require('./profiles');
+const { createContentConfigs } = require('./contentconfig');
 
 async function start(env = process.env, opts = {}) {
   const { quiet = false, fetchImpl } = opts;
@@ -63,7 +64,8 @@ async function start(env = process.env, opts = {}) {
   const pgConnector = createPgConnector({ cfg, db, store });
   const configPush = createConfigPush({ db, store, cipher, signingKey: () => desktopConfigs.signingKey() });
   const logChat = createLogChat({ db, store, cipher });
-  const handler = createApp({ cfg, db, store, auth, backups, lake, vault, users, runtime, cipher, forwarding, desktopConfigs, deployment, profiles, integrity, pgConnector, configPush, logChat, log });
+  const contentConfigs = createContentConfigs({ db, store, signingKey: () => desktopConfigs.signingKey(), targetsFor: (k) => configPush.targetsFor(k), log, ...(opts.contentHeartbeatMs ? { heartbeatMs: opts.contentHeartbeatMs } : {}) });
+  const handler = createApp({ cfg, db, store, auth, backups, lake, vault, users, runtime, cipher, forwarding, desktopConfigs, deployment, profiles, integrity, pgConnector, configPush, logChat, contentConfigs, log });
   const server = cfg.tlsCert
     ? https.createServer({ cert: fs.readFileSync(cfg.tlsCert), key: fs.readFileSync(cfg.tlsKey), minVersion: 'TLSv1.3' }, handler)
     : http.createServer(handler);
@@ -79,8 +81,8 @@ async function start(env = process.env, opts = {}) {
   lake.start();
   forwarding.start();
   if (lake.configured()) log('info', `Streaming records to object storage every ${cfg.lake.flushSeconds}s: ${lake.location}${cfg.lake.encrypt !== false ? ' (encrypted by the server)' : ' (NOT encrypted: OBS_LAKE_ENCRYPTION=false)'}`);
-  const stop = async () => { clearInterval(timer); integrity.stop(); backups.stop(); lake.stop(); forwarding.stop(); await new Promise((r) => server.close(r)); await db.close(); };
-  return { server, port: addr.port, cfg, db, store, deployment, desktopConfigs, profiles, integrity, backups, lake, vault, users, runtime, auth, forwarding, pgConnector, configPush, logChat, stop };
+  const stop = async () => { clearInterval(timer); contentConfigs.closeAll(); integrity.stop(); backups.stop(); lake.stop(); forwarding.stop(); await new Promise((r) => server.close(r)); await db.close(); };
+  return { server, port: addr.port, cfg, db, store, deployment, desktopConfigs, profiles, integrity, backups, lake, vault, users, runtime, auth, forwarding, pgConnector, configPush, logChat, contentConfigs, stop };
 }
 
 if (require.main === module) {
