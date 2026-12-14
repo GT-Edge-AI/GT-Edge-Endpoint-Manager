@@ -1,0 +1,46 @@
+name: Feature request
+description: Suggest a new feature or an improvement for GT Edge Endpoint Manager.
+title: "[Feature]: "
+labels: ["feature request", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Tell us what you want to do and why it matters to you.
+
+        > **Do not paste secrets.** Remove passwords, API keys, tokens, license keys, private keys, and private hostnames or IP addresses from anything you paste here. This page is public.
+  - type: dropdown
+    id: product
+    attributes:
+      label: Product
+      options:
+        - "GT Edge Endpoint Manager"
+        - "Not sure"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      placeholder: "e.g. I can't easily ..."
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would you like to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Anything you have tried or considered instead?
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else?
+      description: Version, operating system, hardware, screenshots or examples.
+    validations:
+      required: false

@@ -1,0 +1,124 @@
+name: Bug report
+description: Something in GT Edge Endpoint Manager is broken or not working as expected.
+title: "[Bug]: "
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem.
+
+        > **Do not paste secrets.** Remove passwords, API keys, tokens, license keys, private keys, and private hostnames or IP addresses from anything you paste here. This page is public.
+
+        Found a security vulnerability? Do not open a public issue. Use **Report a security vulnerability** on the previous page instead.
+  - type: dropdown
+    id: product
+    attributes:
+      label: Product
+      options:
+        - "GT Edge Endpoint Manager"
+        - "Not sure"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in Help or About, or in the file name you downloaded.
+      placeholder: "e.g. 4.4.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - "Windows 11"
+        - "Windows 10"
+        - "macOS (Apple silicon)"
+        - "macOS (Intel)"
+        - "Ubuntu or Debian"
+        - "RHEL, Rocky Linux or AlmaLinux"
+        - "Fedora"
+        - "Arch Linux"
+        - "NVIDIA DGX OS"
+        - "Raspberry Pi OS"
+        - "Kubernetes (RKE2 or other)"
+        - "Other (say which in the description)"
+    validations:
+      required: true
+  - type: input
+    id: os_version
+    attributes:
+      label: Operating system version
+      placeholder: "e.g. Windows 11 24H2, macOS 15.2, Ubuntu 24.04, RHEL 9.5, Android 15"
+    validations:
+      required: false
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Processor type
+      options:
+        - "x86_64 (Intel or AMD)"
+        - "ARM64 (Apple silicon, NVIDIA DGX Spark, Raspberry Pi, Snapdragon)"
+        - "Not sure"
+    validations:
+      required: true
+  - type: dropdown
+    id: gpu
+    attributes:
+      label: Graphics (GPU)
+      options:
+        - "NVIDIA"
+        - "AMD"
+        - "Intel (Arc or integrated)"
+        - "Apple silicon (built in)"
+        - "None (CPU only)"
+        - "Not sure"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Device or hardware model
+      placeholder: "e.g. ASUS Ascent GX10, Dell Pro Max, MacBook Air M3, Raspberry Pi 5 8 GB"
+    validations:
+      required: false
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened?
+      description: Describe the problem. Screenshots help (remove any private information first).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See the error
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error messages
+      description: Paste any relevant log lines or error text. This is shown as code, so no formatting is needed. Remove secrets first.
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before you submit
+      options:
+        - label: I removed passwords, keys, tokens and other private information from this report.
+          required: true

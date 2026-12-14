@@ -1,0 +1,20 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/GT-Edge-AI/GT-Edge-Endpoint-Manager/security/advisories/new
+    about: Report security problems privately to GT Edge AI. Please do not open a public issue for them.
+  - name: GT Edge AI website and support
+    url: https://gtedge.ai
+    about: Product information, downloads and contact details.
+  - name: Report an issue with GT Edge AI Server
+    url: https://github.com/GT-Edge-AI/gtedge-server/issues/new/choose
+    about: Issues for GT Edge AI Server are tracked in its own repository.
+  - name: Report an issue with Shadow AI Sensor and Shadow AI Detector
+    url: https://github.com/GT-Edge-AI/shadow-ai-detector/issues/new/choose
+    about: Issues for Shadow AI Sensor and Shadow AI Detector are tracked in its own repository.
+  - name: Report an issue with GT Edge Mobile
+    url: https://github.com/GT-Edge-AI/gtedge-mobile/issues/new/choose
+    about: Issues for GT Edge Mobile are tracked in its own repository.
+  - name: Report an issue with GT Edge Desktop and ASUS AI Desktop
+    url: https://github.com/GT-Edge-AI/GT-Edge-Desktop/issues/new/choose
+    about: Issues for GT Edge Desktop and ASUS AI Desktop are tracked in its own repository.
